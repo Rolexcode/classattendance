@@ -108,39 +108,10 @@ create policy "lecturers_select_own_sessions"
     )
   );
 
-create policy "lecturers_insert_own_sessions"
-  on public.attendance_sessions for insert to authenticated
-  with check (
-    created_by = auth.uid()
-    and exists (
-      select 1 from public.courses c
-      where c.id = course_id and c.lecturer_id = auth.uid()
-    )
-  );
-
-create policy "lecturers_update_own_sessions"
-  on public.attendance_sessions for update to authenticated
-  using (
-    exists (
-      select 1 from public.courses c
-      where c.id = course_id and c.lecturer_id = auth.uid()
-    )
-  )
-  with check (
-    exists (
-      select 1 from public.courses c
-      where c.id = course_id and c.lecturer_id = auth.uid()
-    )
-  );
-
-create policy "lecturers_delete_own_sessions"
-  on public.attendance_sessions for delete to authenticated
-  using (
-    exists (
-      select 1 from public.courses c
-      where c.id = course_id and c.lecturer_id = auth.uid()
-    )
-  );
+-- Session creation, activation, closing and deletion must go through trusted
+-- server-side functions. Do not grant browser-side writes to this table.
+-- This prevents a lecturer's browser from directly forging activation state
+-- or submitting arbitrary location coordinates.
 
 -- Lecturers may read records for their own sessions.
 -- There is intentionally no browser insert/update/delete policy for attendance_records.
