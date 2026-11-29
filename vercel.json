@@ -1,0 +1,5 @@
+{
+  "rewrites": [
+    { "source": "/check-in/:path*", "destination": "/" }
+  ]
+}
