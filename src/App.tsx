@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import {
-  Activity, ArrowDownToLine, ArrowUpRight, Bell, BookOpen, CalendarDays,
-  Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3,
-  Command, Copy, Download, FileSpreadsheet, Filter, GraduationCap,
+  Activity, ArrowUpRight, Bell, BookOpen, CalendarDays,
+  Check, ChevronDown, ChevronRight, CircleHelp, Clock3,
+  Copy, Download, FileSpreadsheet, Filter,
   LayoutDashboard, MapPin, MoreHorizontal, Plus, QrCode, Search, Settings,
-  ShieldCheck, Smartphone, Users, X, Zap
+  ShieldCheck, Users, X, Zap
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
@@ -158,6 +158,8 @@ function App() {
     { label: "Attendance", icon: CalendarDays },
   ];
 
+  if (window.location.pathname.startsWith("/check-in/")) return <StudentCheckIn />;
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -278,10 +280,65 @@ function App() {
 
       {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19}/></button></div><label>Course<select value={selectedCourse.id} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? courses[0])}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)}/></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)}/></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="20">20 metres</option><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option></select></label><div className="info-callout"><MapPin size={17}/><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit"><QrCode size={16}/> Generate QR code</button></div></form></div>}
 
-      {showQrModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowQrModal(false); }}><div className="modal qr-modal"><div className="modal-header"><div><div className="section-kicker">SESSION QR CODE</div><h2>{selectedSession.id}</h2><p>{courses.find((c) => c.id === selectedSession.courseId)?.code ?? selectedCourse.code} · {selectedSession.date} · {selectedSession.time}</p></div><button className="icon-button" onClick={() => setShowQrModal(false)}><X size={19}/></button></div><div className="qr-preview"><QRCodeSVG value={`https://classattendance.vercel.app/check-in/${selectedSession.id}`} size={190} level="H" includeMargin/><strong>Scan to check in</strong><small>Attendance opens when your lecturer activates this session.</small></div><div className="session-share-link"><span>classattendance.vercel.app/check-in/{selectedSession.id}</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`https://classattendance.vercel.app/check-in/${selectedSession.id}`); notify("Session link copied"); }}><Copy size={16}/></button></div><div className="qr-actions"><button className="outline-button" onClick={() => window.print()}><Download size={16}/> Print QR</button>{selectedSession.status !== "Active" ? <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16}/>{activating ? "Getting location..." : "Activate at venue"}</button> : <span className="status-tag active"><i></i> Session active</span>}</div><p className="field-hint qr-note"><ShieldCheck size={14}/> Demo only: activation requests browser location, but check-ins are not yet connected to a backend.</p></div></div>}
+      {showQrModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowQrModal(false); }}><div className="modal qr-modal"><div className="modal-header"><div><div className="section-kicker">SESSION QR CODE</div><h2>{selectedSession.id}</h2><p>{courses.find((c) => c.id === selectedSession.courseId)?.code ?? selectedCourse.code} · {selectedSession.date} · {selectedSession.time}</p></div><button className="icon-button" onClick={() => setShowQrModal(false)}><X size={19}/></button></div><div className="qr-preview"><QRCodeSVG value={`${window.location.origin}/check-in/${selectedSession.id}`} size={190} level="H" includeMargin/><strong>Scan to check in</strong><small>Attendance opens when your lecturer activates this session.</small></div><div className="session-share-link"><span>{window.location.host}/check-in/{selectedSession.id}</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`https://classattendance.vercel.app/check-in/${selectedSession.id}`); notify("Session link copied"); }}><Copy size={16}/></button></div><div className="qr-actions"><button className="outline-button" onClick={() => window.print()}><Download size={16}/> Print QR</button>{selectedSession.status !== "Active" ? <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16}/>{activating ? "Getting location..." : "Activate at venue"}</button> : <span className="status-tag active"><i></i> Session active</span>}</div><p className="field-hint qr-note"><ShieldCheck size={14}/> Demo only: activation requests browser location, but check-ins are not yet connected to a backend.</p></div></div>}
 
       {toast && <div className="toast"><Check size={16}/>{toast}</div>}
     </div>
+  );
+}
+
+function StudentCheckIn() {
+  const [name, setName] = useState("");
+  const [matric, setMatric] = useState("");
+  const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
+  const [message, setMessage] = useState("");
+  const sessionId = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "SESSION";
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("locating");
+    if (!navigator.geolocation) {
+      setStatus("error");
+      setMessage("Your browser does not support location services.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      () => {
+        setStatus("success");
+        setMessage("Demo check-in complete. No attendance has been saved to a live database yet.");
+      },
+      () => {
+        setStatus("error");
+        setMessage("We couldn't access your location. Allow location permission and try again.");
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
+    );
+  }
+
+  return (
+    <main className="student-checkin">
+      <header className="student-brand"><span className="brand-symbol"><QrCode size={20}/></span><strong>class<span>attendance</span></strong><span className="demo-pill"><span/> DEMO MODE</span></header>
+      <section className="student-card">
+        <div className="student-check-icon"><QrCode size={24}/></div>
+        <div className="section-kicker">STUDENT CHECK-IN</div>
+        <h1>Mark your attendance</h1>
+        <p className="student-intro">Enter your details to continue. Your location will be requested for this attendance session.</p>
+        <div className="student-session"><span>SESSION</span><strong>{sessionId}</strong><span className="status-tag scheduled">Awaiting live connection</span></div>
+        {status === "success" ? (
+          <div className="checkin-success"><span><Check size={22}/></span><h2>You're checked in (demo)</h2><p>{message}</p><small>{name} · {matric}</small></div>
+        ) : (
+          <form onSubmit={submit} className="student-form">
+            <label>Full name<input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter your full name"/></label>
+            <label>Matric number<input required value={matric} onChange={(e) => setMatric(e.target.value)} placeholder="e.g. 2021/CSC/014"/></label>
+            <div className="student-location-note"><MapPin size={17}/><span><strong>Location verification</strong><small>Only requested when you submit. We do not continuously track your location.</small></span></div>
+            {status === "error" && <p className="student-error">{message}</p>}
+            <button className="primary-button student-submit" disabled={status === "locating"}>{status === "locating" ? "Checking location..." : "Continue to check-in"} <ArrowUpRight size={16}/></button>
+          </form>
+        )}
+        <p className="student-footnote"><ShieldCheck size={14}/> This is a visual prototype. Live attendance verification will be connected after backend setup.</p>
+      </section>
+      <footer className="student-footer">© 2026 ClassAttendance · Built for better classrooms</footer>
+    </main>
   );
 }
 
