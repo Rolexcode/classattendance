@@ -46,14 +46,17 @@ Deno.serve(async (request) => {
 
     const token = createQrToken();
     const tokenHash = await sha256(token);
-    const { error: updateError } = await auth.admin
+    const { data, error: updateError } = await auth.admin
       .from("attendance_sessions")
       .update({ qr_token_hash: tokenHash })
       .eq("id", session.id)
       .eq("status", session.status)
-      .eq("qr_token_hash", session.qr_token_hash);
+      .eq("qr_token_hash", session.qr_token_hash)
+      .select("id")
+      .maybeSingle();
 
     if (updateError) return jsonResponse({ error: "The QR code could not be regenerated." }, 500);
+    if (!data) return jsonResponse({ error: "The QR code changed in another request. Reopen the session and try again." }, 409);
 
     // Regeneration invalidates every previously printed/shared QR for this session.
     return jsonResponse({ token, previousQrInvalidated: true });

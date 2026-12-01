@@ -286,11 +286,12 @@ function App() {
       setSelectedSession(updated);
       notify(`Session activated. Location accuracy ±${Math.round(position.coords.accuracy)}m.`);
     } catch (error) {
-      const message = error instanceof GeolocationPositionError
-        ? error.code === error.PERMISSION_DENIED
-          ? "Location permission is required to activate this session."
-          : "We couldn't get an accurate location. Move to an open area and retry."
-        : error instanceof Error ? error.message : "Session activation failed.";
+      const geoCode = (error as GeolocationPositionError | null)?.code;
+      const message = geoCode === 1
+        ? "Location permission is required to activate this session."
+        : typeof geoCode === "number"
+          ? "We couldn't get an accurate location. Move to an open area and retry."
+          : error instanceof Error ? error.message : "Session activation failed.";
       notify(message);
     } finally {
       setActivating(false);
@@ -602,11 +603,12 @@ function StudentCheckIn() {
       setStatus("success");
       setMessage("Your attendance has been recorded successfully.");
     } catch (error) {
-      const errorMessage = error instanceof GeolocationPositionError
-        ? error.code === error.PERMISSION_DENIED
-          ? "Location permission is required to check in."
-          : "We couldn't get an accurate location. Move to an open area and try again."
-        : error instanceof Error ? error.message : "Check-in could not be completed.";
+      const geoCode = (error as GeolocationPositionError | null)?.code;
+      const errorMessage = geoCode === 1
+        ? "Location permission is required to check in."
+        : typeof geoCode === "number"
+          ? "We couldn't get an accurate location. Move to an open area and try again."
+          : error instanceof Error ? error.message : "Check-in could not be completed.";
       setStatus("error");
       setMessage(errorMessage);
     }
