@@ -9,7 +9,6 @@ export type AttendanceSessionRow = {
   allowed_radius_m: number;
   activated_at: string | null;
   created_at: string;
-  attendance_records?: Array<{ count: number }>;
 };
 
 export type AttendanceSessionInput = {
@@ -43,7 +42,7 @@ async function invoke<T>(functionName: string, body: Record<string, unknown>): P
 export async function listLecturerSessions(): Promise<AttendanceSessionRow[]> {
   const { data, error } = await supabase
     .from("attendance_sessions")
-    .select("id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, activated_at, created_at, attendance_records(count)")
+    .select("id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, activated_at, created_at")
     .order("created_at", { ascending: false });
 
   if (error) throw error;

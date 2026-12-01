@@ -65,7 +65,7 @@ function mapSession(row: AttendanceSessionRow): AttendanceSession {
     date: start.toLocaleDateString(),
     time: start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
     status: row.status === "active" ? "Active" : row.status === "scheduled" ? "Scheduled" : row.status === "expired" ? "Expired" : "Completed",
-    present: row.attendance_records?.[0]?.count ?? 0,
+    present: 0,
     radius: row.allowed_radius_m,
     scheduledStart: row.scheduled_start,
     scheduledEnd: row.scheduled_end,
@@ -170,7 +170,9 @@ function App() {
         setSelectedCourse((current) => current
           ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
           : mappedCourses[0] ?? null);
-        setSessions(sessionRows.map(mapSession));
+        const counts = new Map<string, number>();
+        for (const record of records) counts.set(record.session_id, (counts.get(record.session_id) ?? 0) + 1);
+        setSessions(sessionRows.map((row) => ({ ...mapSession(row), present: counts.get(row.id) ?? 0 })));
         setAttendanceRecords(records);
       })
       .catch((error) => {
