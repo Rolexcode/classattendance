@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import Auth from "./components/Auth";
 import { supabase } from "./lib/supabase";
+import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
+import {
+  activateAttendanceSession,
+  closeAttendanceSession,
+  createAttendanceSession,
+  listLecturerAttendanceRecords,
+  listLecturerSessions,
+  rotateAttendanceQr,
+  submitStudentCheckIn,
+  type AttendanceRecordRow,
+  type AttendanceSessionRow,
+} from "./lib/attendance";
 import {
   Activity, ArrowUpRight, Bell, BookOpen, CalendarDays,
   Check, ChevronDown, ChevronRight, CircleHelp, Clock3,
@@ -24,30 +36,49 @@ type AttendanceSession = {
   courseId: string;
   date: string;
   time: string;
-  status: "Active" | "Scheduled" | "Completed";
+  status: "Active" | "Scheduled" | "Completed" | "Expired";
   present: number;
   radius: number;
+  scheduledStart: string;
+  scheduledEnd: string;
+  qrToken?: string;
 };
 
-const initialCourses: Course[] = [
-  { id: "c1", code: "CSC 301", title: "Data Structures & Algorithms", level: "300 Level", students: 312, color: "blue" },
-  { id: "c2", code: "CSC 205", title: "Object-Oriented Programming", level: "200 Level", students: 186, color: "violet" },
-  { id: "c3", code: "CSC 411", title: "Software Engineering", level: "400 Level", students: 94, color: "orange" },
-];
+const courseColors = ["blue", "violet", "orange"];
 
-const initialSessions: AttendanceSession[] = [
-  { id: "CA-301-029", courseId: "c1", date: "Today", time: "10:00 AM", status: "Active", present: 247, radius: 50 },
-  { id: "CA-205-028", courseId: "c2", date: "Yesterday", time: "1:00 PM", status: "Completed", present: 163, radius: 40 },
-  { id: "CA-411-027", courseId: "c3", date: "Nov 26", time: "9:00 AM", status: "Completed", present: 82, radius: 50 },
-];
+function mapCourse(row: CourseRow, index: number): Course {
+  return {
+    id: row.id,
+    code: row.course_code,
+    title: row.title,
+    level: row.level ?? "Level not set",
+    students: row.expected_students ?? 0,
+    color: courseColors[index % courseColors.length],
+  };
+}
 
-const initialRecords = [
-  { name: "Adebayo Oluwaseun", matric: "2021/CSC/014", time: "10:02:14 AM", status: "Verified" },
-  { name: "Oladimeji Favour", matric: "2021/CSC/027", time: "10:02:19 AM", status: "Verified" },
-  { name: "Chukwuemeka Daniel", matric: "2021/CSC/031", time: "10:02:26 AM", status: "Verified" },
-  { name: "Ibrahim Zainab", matric: "2021/CSC/044", time: "10:02:33 AM", status: "Verified" },
-  { name: "Olabode Jeremiah", matric: "2021/CSC/058", time: "10:02:41 AM", status: "Verified" },
-];
+function mapSession(row: AttendanceSessionRow): AttendanceSession {
+  const start = new Date(row.scheduled_start);
+  return {
+    id: row.id,
+    courseId: row.course_id,
+    date: start.toLocaleDateString(),
+    time: start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    status: row.status === "active" ? "Active" : row.status === "scheduled" ? "Scheduled" : row.status === "expired" ? "Expired" : "Completed",
+    present: row.attendance_records?.[0]?.count ?? 0,
+    radius: row.allowed_radius_m,
+    scheduledStart: row.scheduled_start,
+    scheduledEnd: row.scheduled_end,
+  };
+}
+
+function localDateValue(date = new Date()): string {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+function localTimeValue(date = new Date()): string {
+  return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
 
 function App() {
   const [authLoading, setAuthLoading] = useState(true);
@@ -97,23 +128,28 @@ function App() {
     };
   }, []);
   const [activeNav, setActiveNav] = useState("Overview");
-  const [courses, setCourses] = useState(initialCourses);
-  const [sessions, setSessions] = useState(initialSessions);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [sessions, setSessions] = useState<AttendanceSession[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecordRow[]>([]);
   const [showCourseModal, setShowCourseModal] = useState(false);
   const [showSessionModal, setShowSessionModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
-  const [selectedCourse, setSelectedCourse] = useState<Course>(initialCourses[0]);
-  const [selectedSession, setSelectedSession] = useState<AttendanceSession>(initialSessions[0]);
+  const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
+  const [selectedSession, setSelectedSession] = useState<AttendanceSession | null>(null);
+  const [qrToken, setQrToken] = useState<string | null>(null);
   const [courseCode, setCourseCode] = useState("");
   const [courseTitle, setCourseTitle] = useState("");
   const [courseLevel, setCourseLevel] = useState("300 Level");
   const [courseCount, setCourseCount] = useState("100");
   const [sessionRadius, setSessionRadius] = useState("50");
-  const [sessionDate, setSessionDate] = useState("2026-11-30");
-  const [sessionTime, setSessionTime] = useState("10:00");
+  const [sessionDate, setSessionDate] = useState(localDateValue());
+  const [sessionTime, setSessionTime] = useState(localTimeValue());
+  const [sessionDuration, setSessionDuration] = useState("120");
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
   const [activating, setActivating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [dataLoading, setDataLoading] = useState(false);
 
   const totalStudents = courses.reduce((sum, course) => sum + course.students, 0);
   const currentSession = sessions.find((session) => session.status === "Active");
@@ -122,82 +158,178 @@ function App() {
     [courses, search],
   );
 
+  useEffect(() => {
+    if (!user || approvalStatus !== "approved") return;
+    let cancelled = false;
+    setDataLoading(true);
+    Promise.all([listLecturerCourses(), listLecturerSessions(), listLecturerAttendanceRecords()])
+      .then(([courseRows, sessionRows, records]) => {
+        if (cancelled) return;
+        const mappedCourses = courseRows.map(mapCourse);
+        setCourses(mappedCourses);
+        setSelectedCourse((current) => current
+          ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
+          : mappedCourses[0] ?? null);
+        setSessions(sessionRows.map(mapSession));
+        setAttendanceRecords(records);
+      })
+      .catch((error) => {
+        if (!cancelled) setToast(error instanceof Error ? error.message : "Could not load your workspace.");
+      })
+      .finally(() => { if (!cancelled) setDataLoading(false); });
+    return () => { cancelled = true; };
+  }, [user, approvalStatus]);
+
+  useEffect(() => {
+    if (!selectedCourse && courses.length > 0) setSelectedCourse(courses[0]);
+  }, [courses, selectedCourse]);
+
   function notify(message: string) {
     setToast(message);
     window.setTimeout(() => setToast(""), 2600);
   }
 
-  function createCourse(event: React.FormEvent<HTMLFormElement>) {
+  async function createCourse(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const course: Course = {
-      id: crypto.randomUUID(),
-      code: courseCode.trim().toUpperCase(),
-      title: courseTitle.trim(),
-      level: courseLevel,
-      students: Number(courseCount) || 0,
-      color: ["blue", "violet", "orange"][courses.length % 3],
-    };
-    setCourses((items) => [course, ...items]);
-    setSelectedCourse(course);
-    setCourseCode("");
-    setCourseTitle("");
-    setCourseCount("100");
-    setShowCourseModal(false);
-    setActiveNav("Courses");
-    notify("Course created");
+    setSaving(true);
+    try {
+      const row = await createLecturerCourse({
+        title: courseTitle,
+        course_code: courseCode,
+        level: courseLevel,
+        expected_students: courseCount.trim() ? Number(courseCount) : null,
+      });
+      const course = mapCourse(row, courses.length);
+      setCourses((items) => [course, ...items]);
+      setSelectedCourse(course);
+      setCourseCode("");
+      setCourseTitle("");
+      setCourseCount("100");
+      setShowCourseModal(false);
+      setActiveNav("Courses");
+      notify("Course saved to your workspace");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Course could not be created.");
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function createSession(event: React.FormEvent<HTMLFormElement>) {
+  async function createSession(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const session: AttendanceSession = {
-      id: `CA-${selectedCourse.code.replace(/\s/g, "")}-${String(sessions.length + 30).padStart(3, "0")}`,
-      courseId: selectedCourse.id,
-      date: sessionDate,
-      time: sessionTime,
-      status: "Scheduled",
-      present: 0,
-      radius: Number(sessionRadius),
-    };
-    setSessions((items) => [session, ...items]);
-    setSelectedSession(session);
-    setShowSessionModal(false);
-    setShowQrModal(true);
-    notify("Attendance session prepared");
-  }
-
-  function activateSession() {
-    setActivating(true);
-    if (!navigator.geolocation) {
-      setActivating(false);
-      notify("Location is not supported by this browser");
+    if (!selectedCourse) {
+      notify("Create a course before preparing attendance.");
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      () => {
-        setSessions((items) => items.map((item) => item.id === selectedSession.id ? { ...item, status: "Active" } : item));
-        setSelectedSession((item) => ({ ...item, status: "Active" }));
-        setActivating(false);
-        notify("Demo: location captured. Session activated.");
-      },
-      () => {
-        setActivating(false);
-        notify("Location permission is needed to activate this session");
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
-    );
+    setSaving(true);
+    try {
+      const start = new Date(`${sessionDate}T${sessionTime}`);
+      if (!Number.isFinite(start.getTime())) throw new Error("Choose a valid lecture date and time.");
+      const result = await createAttendanceSession({
+        courseId: selectedCourse.id,
+        scheduledStart: start.toISOString(),
+        durationMinutes: Number(sessionDuration),
+        allowedRadiusM: Number(sessionRadius),
+      });
+      const session = { ...mapSession(result.session), qrToken: result.token };
+      sessionStorage.setItem(`classattendance:qr:${session.id}`, result.token);
+      setSessions((items) => [session, ...items]);
+      setSelectedSession(session);
+      setQrToken(result.token);
+      setShowSessionModal(false);
+      setShowQrModal(true);
+      notify("Secure attendance session created");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Attendance session could not be created.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function openSessionQr(session: AttendanceSession) {
+    setSelectedSession(session);
+    setQrToken(null);
+    setShowQrModal(true);
+    let token = session.qrToken ?? sessionStorage.getItem(`classattendance:qr:${session.id}`);
+    if (!token) {
+      try {
+        const result = await rotateAttendanceQr(session.id);
+        token = result.token;
+        sessionStorage.setItem(`classattendance:qr:${session.id}`, token);
+        notify("A new QR was generated. Previously printed codes are now invalid.");
+      } catch (error) {
+        setShowQrModal(false);
+        notify(error instanceof Error ? error.message : "QR code could not be retrieved.");
+        return;
+      }
+    }
+    setQrToken(token);
+  }
+
+  async function activateSession() {
+    if (!selectedSession) return;
+    setActivating(true);
+    try {
+      if (!navigator.geolocation) throw new Error("Location is not supported by this browser.");
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true, timeout: 15000, maximumAge: 0,
+        });
+      });
+      await activateAttendanceSession(selectedSession.id, {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracyM: position.coords.accuracy,
+      });
+      const updated = { ...selectedSession, status: "Active" as const };
+      setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
+      setSelectedSession(updated);
+      notify(`Session activated. Location accuracy ±${Math.round(position.coords.accuracy)}m.`);
+    } catch (error) {
+      const message = error instanceof GeolocationPositionError
+        ? error.code === error.PERMISSION_DENIED
+          ? "Location permission is required to activate this session."
+          : "We couldn't get an accurate location. Move to an open area and retry."
+        : error instanceof Error ? error.message : "Session activation failed.";
+      notify(message);
+    } finally {
+      setActivating(false);
+    }
+  }
+
+  async function closeSession() {
+    if (!selectedSession) return;
+    try {
+      await closeAttendanceSession(selectedSession.id);
+      const updated = { ...selectedSession, status: "Completed" as const };
+      setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
+      setSelectedSession(updated);
+      notify("Attendance session closed");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Session could not be closed.");
+    }
   }
 
   function exportCsv() {
-    const rows = [["Student name", "Matric number", "Time submitted", "Status"], ...initialRecords.map((r) => [r.name, r.matric, r.time, r.status])];
-    const csv = rows.map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(",")).join("\n");
+    const rows = [
+      ["Student name", "Matric number", "Time submitted", "Verification", "Distance from lecturer (m)"],
+      ...attendanceRecords.map((record) => [
+        record.student_name,
+        record.matric_number,
+        new Date(record.submitted_at).toLocaleString(),
+        record.verification_status,
+        String(record.distance_from_lecturer_m),
+      ]),
+    ];
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${selectedCourse.code.replace(/\s/g, "-")}-attendance-demo.csv`;
+    link.download = `classattendance-${localDateValue()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    notify("Demo attendance CSV downloaded");
+    notify(`Exported ${attendanceRecords.length} attendance record(s)`);
   }
 
   const navItems = [
@@ -280,7 +412,7 @@ function App() {
         <div className="workspace-label">WORKSPACE</div>
         <button className={`workspace-switch ${activeNav === "Overview" ? "selected" : ""}`} onClick={() => setActiveNav("Overview")}>
           <span className="workspace-avatar">JD</span>
-          <span className="workspace-copy"><strong>Dr. James D.</strong><small>Lecturer workspace</small></span>
+          <span className="workspace-copy"><strong>{user.email?.split("@")[0] ?? "Lecturer"}</strong><small>Lecturer workspace</small></span>
           <ChevronDown size={15} />
         </button>
         <div className="nav-label">MENU</div>
@@ -288,7 +420,7 @@ function App() {
           {navItems.map(({ label, icon: Icon }) => (
             <button key={label} className={`nav-item ${activeNav === label ? "active" : ""}`} onClick={() => setActiveNav(label)}>
               <Icon size={18} strokeWidth={1.9} /><span>{label}</span>
-              {label === "Attendance" && <span className="nav-count">3</span>}
+              {label === "Attendance" && {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}}
             </button>
           ))}
         </nav>
@@ -305,7 +437,7 @@ function App() {
           <button className="nav-item" onClick={() => notify("Help centre coming soon")}><CircleHelp size={18} /><span>Help & support</span></button>
           <div className="profile-card">
             <div className="profile-avatar">JD</div>
-            <div className="profile-copy"><strong>Dr. James Daramola</strong><small>Lecturer</small></div>
+            <div className="profile-copy"><strong>{user.email ?? "Lecturer account"}</strong><small>Lecturer</small></div>
             <MoreHorizontal size={18} />
           </div>
         </div>
@@ -315,37 +447,37 @@ function App() {
         <header className="topbar">
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div>
           <div className="top-actions">
-            <span className="demo-pill"><span></span> DEMO MODE</span>
+            <span className="demo-pill"><span></span> LIVE DATA</span>
             <button className="icon-button" onClick={() => notify("You're all caught up")} aria-label="Notifications"><Bell size={18} /><i></i></button>
-            <div className="top-avatar">JD</div>
+            <div className="top-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
           </div>
         </header>
 
-        <div className="content">
+        <div className="content">{dataLoading && <p className="field-hint">Loading your live workspace…</p>}
           {activeNav === "Overview" && (
             <>
               <section className="welcome-row">
-                <div><div className="date-line"><CalendarDays size={14} /> MONDAY, NOVEMBER 30, 2026</div><h1>Good morning, James <span>✦</span></h1><p>Here's what's happening with your classes today.</p></div>
+                <div><div className="date-line"><CalendarDays size={14} /> {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).toUpperCase()}</div><h1>Good day, {user.email?.split("@")[0] ?? "Lecturer"} <span>✦</span></h1><p>Here's what's happening with your classes today.</p></div>
                 <button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> Create attendance</button>
               </section>
               <section className="stats-grid">
                 <StatCard label="Total courses" value={String(courses.length).padStart(2, "0")} note="Across your workspace" icon={<BookOpen size={18} />} tone="blue" />
-                <StatCard label="Students enrolled" value={totalStudents.toLocaleString()} note="Expected course enrolment" icon={<Users size={18} />} tone="violet" />
-                <StatCard label="Sessions this month" value="18" note="+3 from last month" icon={<CalendarDays size={18} />} tone="orange" />
-                <StatCard label="Average attendance" value="86.4%" note="+4.2% from last month" icon={<Activity size={18} />} tone="green" />
+                <StatCard label="Expected students" value={totalStudents.toLocaleString()} note="Based on course estimates" icon={<Users size={18} />} tone="violet" />
+                <StatCard label="Attendance sessions" value={String(sessions.length)} note="Across your courses" icon={<CalendarDays size={18} />} tone="orange" />
+                <StatCard label="Attendance records" value={String(attendanceRecords.length)} note="Recorded check-ins" icon={<Activity size={18} />} tone="green" />
               </section>
               <section className="dashboard-grid">
                 <div className="panel active-panel">
-                  <div className="panel-heading"><div><div className="section-kicker">LIVE SESSION</div><h2>Attendance in progress</h2></div><span className="live-status"><i></i> LIVE NOW</span></div>
+                  <div className="panel-heading"><div><div className="section-kicker">LIVE SESSION</div><h2>Attendance in progress</h2></div><span className="live-status"><i></i> {currentSession ? "LIVE NOW" : "NO ACTIVE SESSION"}</span></div>
                   <div className="live-course">
                     <div className="course-icon blue"><BookOpen size={20} /></div>
-                    <div><strong>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.code : "CSC 301"}</strong><p>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.title : "Data Structures & Algorithms"}</p></div>
-                    <button className="more-button" onClick={() => setShowQrModal(true)}><MoreHorizontal size={19} /></button>
+                    <div><strong>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.code : "No active session"}</strong><p>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.title : "Activate a prepared session when you arrive at the venue."}</p></div>
+                    {currentSession && <button className="more-button" onClick={() => void openSessionQr(currentSession)}><MoreHorizontal size={19} /></button>}
                   </div>
                   <div className="attendance-progress"><div className="progress-copy"><strong>{currentSession?.present ?? 247} <span>/ {courses[0]?.students ?? 312}</span></strong><small>Students checked in</small></div><strong className="progress-percent">79.2%</strong></div>
                   <div className="progress-track"><span style={{ width: "79.2%" }}></span></div>
-                  <div className="live-meta"><span><Clock3 size={14} /> Started 10:00 AM</span><span><MapPin size={14} /> 50m radius</span><span><Zap size={14} /> Live updates</span></div>
-                  <div className="panel-footer"><button className="text-button" onClick={() => setActiveNav("Attendance")}>View attendance <ArrowUpRight size={15} /></button><button className="outline-button" onClick={() => { setSelectedSession(currentSession ?? initialSessions[0]); setShowQrModal(true); }}>Open session</button></div>
+                  <div className="live-meta"><span><Clock3 size={14} /> {currentSession ? currentSession.time : "Not started"}</span><span><MapPin size={14} /> {currentSession?.radius ?? "—"}m radius</span><span><Zap size={14} /> Server verified</span></div>
+                  <div className="panel-footer"><button className="text-button" onClick={() => setActiveNav("Attendance")}>View attendance <ArrowUpRight size={15} /></button>{currentSession && <button className="outline-button" onClick={() => void openSessionQr(currentSession)}>Open session</button>}</div>
                 </div>
                 <div className="panel quick-panel">
                   <div className="panel-heading"><div><div className="section-kicker">QUICK ACTIONS</div><h2>Make something happen</h2></div></div>
@@ -358,7 +490,7 @@ function App() {
               <section className="panel courses-panel">
                 <div className="panel-heading"><div><div className="section-kicker">YOUR TEACHING</div><h2>Courses overview</h2></div><button className="text-button" onClick={() => setActiveNav("Courses")}>All courses <ArrowUpRight size={15} /></button></div>
                 <div className="course-table-wrap"><table><thead><tr><th>COURSE</th><th>LEVEL</th><th>EXPECTED STUDENTS</th><th>LAST SESSION</th><th></th></tr></thead><tbody>
-                  {courses.map((course, index) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong><small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{index === 0 ? "Today, 10:00 AM" : index === 1 ? "Yesterday" : "Nov 26, 2026"}</td><td><button className="row-more" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}><MoreHorizontal size={18} /></button></td></tr>)}
+                  {courses.map((course) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong><small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{sessions.find((session) => session.courseId === course.id)?.date ?? "No session yet"}</td><td><button className="row-more" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}><MoreHorizontal size={18} /></button></td></tr>)}
                 </tbody></table></div>
               </section>
             </>
@@ -378,20 +510,38 @@ function App() {
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
               <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value="492" note="Across recent sessions" icon={<Users size={18} />} tone="green" /><StatCard label="Average attendance" value="86.4%" note="This semester" icon={<Activity size={18} />} tone="violet" /></section>
-              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">ALL SESSIONS</div><h2>Recent attendance</h2></div><button className="outline-button" onClick={exportCsv}><Download size={15} /> Export CSV</button></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="row-more" onClick={() => { setSelectedSession(session); setShowQrModal(true); }}><ArrowUpRight size={17} /></button></td></tr>; })}</tbody></table></div></section>
-              <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Location checked (demo)</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{initialRecords.map((record) => <tr key={record.matric}><td><strong>{record.name}</strong></td><td>{record.matric}</td><td>{record.time}</td><td><span className="verified-label"><Check size={14} /> {record.status}</span></td></tr>)}</tbody></table></div></section>
+              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">ALL SESSIONS</div><h2>Recent attendance</h2></div><button className="outline-button" onClick={exportCsv}><Download size={15} /> Export CSV</button></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="row-more" onClick={() => void openSessionQr(session)}><ArrowUpRight size={17} /></button></td></tr>; })}</tbody></table></div></section>
+              <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Server-verified check-ins</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{attendanceRecords.slice(0, 10).map((record) => <tr key={record.id}><td><strong>{record.student_name}</strong></td><td>{record.matric_number}</td><td>{new Date(record.submitted_at).toLocaleString()}</td><td><span className="verified-label"><Check size={14} /> {record.verification_status}</span></td></tr>)}</tbody></table></div></section>
             </>
           )}
-          <footer className="page-footer"><span>© 2026 ClassAttendance</span><span>Built for better classrooms <span className="footer-heart">✦</span></span><span className="demo-disclaimer">Demo data · Not connected to a live database</span></footer>
+          <footer className="page-footer"><span>© 2026 ClassAttendance</span><span>Built for better classrooms <span className="footer-heart">✦</span></span></footer>
         </div>
       </main>
 
-      {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => setShowCourseModal(false)}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div><label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowCourseModal(false)}>Cancel</button><button className="primary-button" type="submit"><Plus size={16} /> Create course</button></div></form></div>}
+      {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => setShowCourseModal(false)}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div><label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowCourseModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
 
-      {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select value={selectedCourse.id} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? courses[0])}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="20">20 metres</option><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit"><QrCode size={16} /> Generate QR code</button></div></form></div>}
+      {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select required value={selectedCourse?.id ?? ""} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? null)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="20">20 metres</option><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option></select></label><label>Session duration<select value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving || !selectedCourse}>{saving ? "Creating session..." : <><QrCode size={16} /> Generate QR code</>}</button></div></form></div>}
 
-      {showQrModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowQrModal(false); }}><div className="modal qr-modal"><div className="modal-header"><div><div className="section-kicker">SESSION QR CODE</div><h2>{selectedSession.id}</h2><p>{courses.find((c) => c.id === selectedSession.courseId)?.code ?? selectedCourse.code} · {selectedSession.date} · {selectedSession.time}</p></div><button className="icon-button" onClick={() => setShowQrModal(false)}><X size={19} /></button></div><div className="qr-preview"><QRCodeSVG value={`${window.location.origin}/check-in/${selectedSession.id}`} size={190} level="H" includeMargin /><strong>Scan to check in</strong><small>Attendance opens when your lecturer activates this session.</small></div><div className="session-share-link"><span>{window.location.host}/check-in/{selectedSession.id}</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/check-in/${selectedSession.id}`); notify("Session link copied"); }}><Copy size={16} /></button></div><div className="qr-actions"><button className="outline-button" onClick={() => window.print()}><Download size={16} /> Print QR</button>{selectedSession.status !== "Active" ? <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate at venue"}</button> : <span className="status-tag active"><i></i> Session active</span>}</div><p className="field-hint qr-note"><ShieldCheck size={14} /> Demo only: activation requests browser location, but check-ins are not yet connected to a backend.</p></div></div>}
-
+      {showQrModal && selectedSession && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowQrModal(false); }}>
+        <div className="modal qr-modal">
+          <div className="modal-header">
+            <div><div className="section-kicker">SESSION QR CODE</div><h2>{selectedSession.id.slice(0, 8).toUpperCase()}</h2><p>{courses.find((c) => c.id === selectedSession.courseId)?.code ?? "Course"} · {selectedSession.date} · {selectedSession.time}</p></div>
+            <button className="icon-button" onClick={() => setShowQrModal(false)}><X size={19} /></button>
+          </div>
+          <div className="qr-preview">
+            {qrToken ? <QRCodeSVG value={`${window.location.origin}/check-in/${qrToken}`} size={190} level="H" includeMargin /> : <p>Preparing secure QR code…</p>}
+            <strong>Scan to check in</strong><small>Check-in opens only while this session is active and within its scheduled window.</small>
+          </div>
+          {qrToken && <div className="session-share-link"><span>{window.location.host}/check-in/{qrToken.slice(-8)}</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/check-in/${qrToken}`); notify("Secure check-in link copied"); }}><Copy size={16} /></button></div>}
+          <div className="qr-actions">
+            <button className="outline-button" disabled={!qrToken} onClick={() => window.print()}><Download size={16} /> Print QR</button>
+            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate at venue"}</button>}
+            {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
+            {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
+          </div>
+          <p className="field-hint qr-note"><ShieldCheck size={14} /> QR codes are random, session-specific tokens. Regenerating a QR invalidates the previous printed code.</p>
+        </div>
+      </div>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
     </div>
   );
@@ -402,50 +552,102 @@ function StudentCheckIn() {
   const [matric, setMatric] = useState("");
   const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
-  const sessionId = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "SESSION";
+  const [distanceMetres, setDistanceMetres] = useState<number | null>(null);
+  const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
+  const validToken = /^[a-f0-9]{64}$/i.test(token);
 
-  function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("locating");
+    setMessage("");
+    if (!validToken) {
+      setStatus("error");
+      setMessage("This QR link is invalid. Scan the latest code shared by your lecturer.");
+      return;
+    }
     if (!navigator.geolocation) {
       setStatus("error");
       setMessage("Your browser does not support location services.");
       return;
     }
-    navigator.geolocation.getCurrentPosition(
-      () => {
-        setStatus("success");
-        setMessage("Demo check-in complete. No attendance has been saved to a live database yet.");
-      },
-      () => {
-        setStatus("error");
-        setMessage("We couldn't access your location. Allow location permission and try again.");
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
-    );
+
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true, timeout: 15000, maximumAge: 0,
+        });
+      });
+
+      let deviceKey = "";
+      try {
+        deviceKey = localStorage.getItem("classattendance:device-key") ?? "";
+        if (!deviceKey) {
+          const bytes = crypto.getRandomValues(new Uint8Array(32));
+          deviceKey = Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+          localStorage.setItem("classattendance:device-key", deviceKey);
+        }
+      } catch {
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        deviceKey = Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      }
+
+      const result = await submitStudentCheckIn({
+        token, name, matric,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracyM: position.coords.accuracy,
+        deviceKey,
+      });
+      setDistanceMetres(result.attendance.distanceMetres);
+      setStatus("success");
+      setMessage("Your attendance has been recorded successfully.");
+    } catch (error) {
+      const errorMessage = error instanceof GeolocationPositionError
+        ? error.code === error.PERMISSION_DENIED
+          ? "Location permission is required to check in."
+          : "We couldn't get an accurate location. Move to an open area and try again."
+        : error instanceof Error ? error.message : "Check-in could not be completed.";
+      setStatus("error");
+      setMessage(errorMessage);
+    }
   }
 
   return (
     <main className="student-checkin">
-      <header className="student-brand"><span className="brand-symbol"><QrCode size={20} /></span><strong>class<span>attendance</span></strong><span className="demo-pill"><span /> DEMO MODE</span></header>
+      <header className="student-brand">
+        <span className="brand-symbol"><QrCode size={20} /></span>
+        <strong>class<span>attendance</span></strong>
+      </header>
       <section className="student-card">
         <div className="student-check-icon"><QrCode size={24} /></div>
         <div className="section-kicker">STUDENT CHECK-IN</div>
         <h1>Mark your attendance</h1>
-        <p className="student-intro">Enter your details to continue. Your location will be requested for this attendance session.</p>
-        <div className="student-session"><span>SESSION</span><strong>{sessionId}</strong><span className="status-tag scheduled">Awaiting live connection</span></div>
+        <p className="student-intro">Enter your details and share your location once. The server checks the active session and permitted attendance area.</p>
+        <div className="student-session">
+          <span>SESSION CODE</span>
+          <strong>{validToken ? token.slice(-8).toUpperCase() : "INVALID QR"}</strong>
+          <span className="status-tag scheduled">Location checked at submission</span>
+        </div>
         {status === "success" ? (
-          <div className="checkin-success"><span><Check size={22} /></span><h2>You're checked in (demo)</h2><p>{message}</p><small>{name} · {matric}</small></div>
+          <div className="checkin-success">
+            <span><Check size={22} /></span>
+            <h2>Attendance recorded</h2>
+            <p>{message}</p>
+            <small>{name} · {matric}</small>
+            {distanceMetres !== null && <small>Verified distance: {Math.round(distanceMetres)}m from lecturer</small>}
+          </div>
         ) : (
           <form onSubmit={submit} className="student-form">
-            <label>Full name<input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Enter your full name" /></label>
-            <label>Matric number<input required value={matric} onChange={(e) => setMatric(e.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
-            <div className="student-location-note"><MapPin size={17} /><span><strong>Location verification</strong><small>Only requested when you submit. We do not continuously track your location.</small></span></div>
-            {status === "error" && <p className="student-error">{message}</p>}
-            <button className="primary-button student-submit" disabled={status === "locating"}>{status === "locating" ? "Checking location..." : "Continue to check-in"} <ArrowUpRight size={16} /></button>
+            <label>Full name<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" /></label>
+            <label>Matric number<input required minLength={3} maxLength={40} value={matric} onChange={(event) => setMatric(event.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
+            <div className="student-location-note"><MapPin size={17} /><span><strong>One-time location check</strong><small>Your location is requested only when you submit. It is not continuously tracked.</small></span></div>
+            {status === "error" && <p className="student-error" role="alert">{message}</p>}
+            <button className="primary-button student-submit" disabled={status === "locating" || !validToken}>
+              {status === "locating" ? "Verifying attendance..." : "Submit attendance"} <ArrowUpRight size={16} />
+            </button>
           </form>
         )}
-        <p className="student-footnote"><ShieldCheck size={14} /> This is a visual prototype. Live attendance verification will be connected after backend setup.</p>
+        <p className="student-footnote"><ShieldCheck size={14} /> GPS checks reduce proxy attendance but cannot guarantee physical presence or prevent location spoofing.</p>
       </section>
       <footer className="student-footer">© 2026 ClassAttendance · Built for better classrooms</footer>
     </main>
