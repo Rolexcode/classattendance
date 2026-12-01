@@ -211,18 +211,57 @@ function App() {
 
   if (!user) return <Auth onAuthenticated={() => { }} />;
 
-  if (approvalStatus !== "approved") {
+  if (approvalStatus === "error") {
     return (
       <main className="student-checkin">
         <section className="student-card">
-          <h1>Account awaiting approval</h1>
+          <h1>We couldn't load your lecturer profile</h1>
           <p>
-            Your lecturer registration has been received.
-            You can access your workspace once your details are approved.
+            Your account is signed in, but we couldn't verify its lecturer
+            profile. Check your connection and try again. If this continues,
+            contact the ClassAttendance team.
           </p>
           <button
             className="primary-button"
-            onClick={() => supabase.auth.signOut()}
+            onClick={() => window.location.reload()}
+          >
+            Try again
+          </button>
+          <button
+            className="text-button"
+            onClick={() => void supabase.auth.signOut()}
+          >
+            Sign out
+          </button>
+        </section>
+      </main>
+    );
+  }
+
+  if (approvalStatus !== "approved") {
+    const isRejected = approvalStatus === "rejected";
+    const isSuspended = approvalStatus === "suspended";
+
+    return (
+      <main className="student-checkin">
+        <section className="student-card">
+          <h1>
+            {isRejected
+              ? "Application not approved"
+              : isSuspended
+                ? "Account temporarily suspended"
+                : "Account awaiting approval"}
+          </h1>
+          <p>
+            {isRejected
+              ? "Your lecturer registration was not approved. Please contact the ClassAttendance team if you believe this is a mistake."
+              : isSuspended
+                ? "Access to your lecturer workspace has been suspended. Please contact the ClassAttendance team for assistance."
+                : "Your lecturer registration has been received. You can access your workspace once your details are reviewed and approved."}
+          </p>
+          <button
+            className="primary-button"
+            onClick={() => void supabase.auth.signOut()}
           >
             Sign out
           </button>

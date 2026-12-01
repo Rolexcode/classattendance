@@ -33,4 +33,8 @@ npm run dev
 
 ## Status
 
-Project foundation. Authentication, database schema, session lifecycle, QR generation, location verification and exports are not implemented yet.
+- React + TypeScript frontend and Supabase browser client are in place.
+- Lecturer registration and sign-in UI are connected to Supabase Auth.
+- Lecturer profile creation and approval rules are defined in the SQL migrations.
+- The lecturer dashboard, courses, sessions, QR flow, check-in and attendance records still contain prototype behaviour and are being connected to the backend incrementally.
+- Secure session lifecycle and student check-in must be implemented through trusted server-side functions before real attendance is accepted.
