@@ -119,3 +119,23 @@ A separate student account table is not mandatory for the first release. Student
 - Duplicate constraints are enforced by PostgreSQL, not only by frontend logic.
 - Lecturer exports are scoped to sessions belonging to that lecturer.
 - Secrets are never committed to the repository or exposed in frontend bundles.
+
+
+## 10. Implemented Edge Function contract
+
+- `create-session` (authenticated): verifies lecturer approval and course ownership, creates a scheduled session, and returns a 256-bit random QR token once. Only the SHA-256 token hash is persisted.
+- `activate-session` (authenticated): verifies lecturer approval and course ownership, validates reported GPS coordinates/accuracy, and transitions a scheduled session to active while recording that session's activation location.
+- `close-session` (authenticated): closes a scheduled or active session for its owning lecturer.
+- `rotate-session-qr` (authenticated): creates a replacement token and invalidates the previous QR.
+- `student-check-in` (public): resolves the token hash, checks active state and schedule window, validates student GPS accuracy, calculates Haversine distance server-side, applies database-backed rate limits, and inserts attendance. Database unique constraints reject duplicate matric numbers and device keys.
+
+The raw QR token is intentionally not stored in the database. The lecturer browser retains it in tab session storage after creation. If unavailable, rotating the QR invalidates previously printed/shared copies.
+
+## 11. Operational deployment
+
+1. Apply `supabase/migrations/0003_secure_attendance_lifecycle.sql` in the linked Supabase project.
+2. Deploy `create-session`, `activate-session`, `close-session`, `rotate-session-qr`, and `student-check-in` with the Supabase CLI.
+3. Keep `SUPABASE_SERVICE_ROLE_KEY` exclusively in the Edge Function environment; never put it in a `VITE_*` variable.
+4. Test on HTTPS. Browser geolocation is generally unavailable on insecure origins other than localhost.
+
+GPS and a self-declared matric number are deterrents, not proof of identity or physical presence. Device identifiers are random browser-generated pseudonyms and can be reset by clearing browser storage.

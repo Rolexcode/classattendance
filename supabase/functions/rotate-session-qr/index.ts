@@ -22,7 +22,7 @@ Deno.serve(async (request) => {
 
     const { data: session, error: sessionError } = await auth.admin
       .from("attendance_sessions")
-      .select("id, course_id, status, scheduled_end")
+      .select("id, course_id, status, scheduled_end, qr_token_hash")
       .eq("id", body.sessionId)
       .maybeSingle();
 
@@ -50,7 +50,8 @@ Deno.serve(async (request) => {
       .from("attendance_sessions")
       .update({ qr_token_hash: tokenHash })
       .eq("id", session.id)
-      .eq("status", session.status);
+      .eq("status", session.status)
+      .eq("qr_token_hash", session.qr_token_hash);
 
     if (updateError) return jsonResponse({ error: "The QR code could not be regenerated." }, 500);
 

@@ -36,5 +36,8 @@ npm run dev
 - React + TypeScript frontend and Supabase browser client are in place.
 - Lecturer registration and sign-in UI are connected to Supabase Auth.
 - Lecturer profile creation and approval rules are defined in the SQL migrations.
-- The lecturer dashboard, courses, sessions, QR flow, check-in and attendance records still contain prototype behaviour and are being connected to the backend incrementally.
-- Secure session lifecycle and student check-in must be implemented through trusted server-side functions before real attendance is accepted.
+- Lecturer courses load from Supabase and course creation is persisted.
+- Session creation, activation, closing and QR rotation are implemented as authenticated Supabase Edge Functions.
+- Student check-in is implemented as a public Edge Function with server-side token, time-window, GPS-distance, accuracy, duplicate and rate-limit checks.
+- The lecturer UI uses server-created sessions and one-time QR tokens; the student route submits real check-in requests.
+- Apply migration `supabase/migrations/0003_secure_attendance_lifecycle.sql` and deploy the Edge Functions before testing the live attendance flow.
