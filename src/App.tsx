@@ -414,7 +414,7 @@ function App() {
         </a>
         <div className="workspace-label">WORKSPACE</div>
         <button className={`workspace-switch ${activeNav === "Overview" ? "selected" : ""}`} onClick={() => setActiveNav("Overview")}>
-          <span className="workspace-avatar">JD</span>
+          <span className="workspace-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</span>
           <span className="workspace-copy"><strong>{user.email?.split("@")[0] ?? "Lecturer"}</strong><small>Lecturer workspace</small></span>
           <ChevronDown size={15} />
         </button>
@@ -423,7 +423,7 @@ function App() {
           {navItems.map(({ label, icon: Icon }) => (
             <button key={label} className={`nav-item ${activeNav === label ? "active" : ""}`} onClick={() => setActiveNav(label)}>
               <Icon size={18} strokeWidth={1.9} /><span>{label}</span>
-              {label === "Attendance" && {sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}}
+              {label === "Attendance" && sessions.length > 0 && <span className="nav-count">{sessions.length}</span>}
             </button>
           ))}
         </nav>
