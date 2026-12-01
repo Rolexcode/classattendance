@@ -1,0 +1,16 @@
+project_id = "rcaieafdftxpmpcafyax"
+
+[functions.create-session]
+verify_jwt = true
+
+[functions.activate-session]
+verify_jwt = true
+
+[functions.close-session]
+verify_jwt = true
+
+[functions.rotate-session-qr]
+verify_jwt = true
+
+[functions.student-check-in]
+verify_jwt = false
