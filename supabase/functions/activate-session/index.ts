@@ -31,7 +31,7 @@ Deno.serve(async (request) => {
 
     const { data: session, error: sessionError } = await auth.admin
       .from("attendance_sessions")
-      .select("id, course_id, status, scheduled_end")
+      .select("id, course_id, status, scheduled_end, allowed_radius_m")
       .eq("id", body.sessionId)
       .maybeSingle();
 
@@ -50,6 +50,13 @@ Deno.serve(async (request) => {
     }
     if (session.status !== "scheduled") {
       return jsonResponse({ error: "Only a scheduled session can be activated." }, 409);
+    }
+    const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
+    if (accuracyM > maxAccuracy) {
+      return jsonResponse({
+        error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Move to an open area and retry.`,
+        code: "LECTURER_LOCATION_INACCURATE",
+      }, 400);
     }
     if (new Date(session.scheduled_end).getTime() <= Date.now()) {
       return jsonResponse({ error: "This session's scheduled time has passed. Create a new session." }, 409);
