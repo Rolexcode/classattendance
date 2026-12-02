@@ -211,7 +211,14 @@ function App() {
       setActiveNav("Courses");
       notify("Course saved to your workspace");
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Course could not be created.");
+      console.error("Course creation failed:", error);
+      const message =
+        error && typeof error === "object" && "message" in error
+          ? String(error.message)
+          : error instanceof Error
+            ? error.message
+            : "Course could not be created. Check the browser console for details.";
+      notify(message);
     } finally {
       setSaving(false);
     }
