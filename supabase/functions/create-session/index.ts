@@ -47,7 +47,20 @@ Deno.serve(async (request) => {
       .eq("id", body.courseId)
       .maybeSingle();
 
-    if (courseError) return jsonResponse({ error: "We couldn't verify that course." }, 500);
+    if (courseError) {
+      // Keep the client response safe, but write the database diagnostic to the
+      // function logs. This is the only reliable way to distinguish a stale
+      // deployed schema from a missing Edge Function permission/configuration.
+      console.error("create-session course lookup failed", {
+        code: courseError.code,
+        message: courseError.message,
+        hint: courseError.hint,
+        details: courseError.details,
+        courseId: body.courseId,
+        lecturerId: auth.user.id,
+      });
+      return jsonResponse({ error: "We couldn't verify that course." }, 500);
+    }
     if (!course || course.lecturer_id !== auth.user.id) {
       return jsonResponse({ error: "That course does not belong to your lecturer account." }, 403);
     }
