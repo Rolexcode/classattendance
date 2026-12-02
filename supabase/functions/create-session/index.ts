@@ -41,7 +41,10 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "The session start must be within the next year and not more than 15 minutes in the past." }, 400);
     }
 
-    const { data: course, error: courseError } = await auth.admin
+    // Course ownership is checked with the lecturer's JWT. This uses the same
+    // RLS policy as the dashboard's course query and avoids coupling this read
+    // to service-role table grants.
+    const { data: course, error: courseError } = await auth.lecturer
       .from("courses")
       .select("id, lecturer_id")
       .eq("id", body.courseId)

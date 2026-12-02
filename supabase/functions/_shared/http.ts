@@ -36,15 +36,40 @@ export function createAdminClient() {
   });
 }
 
+/**
+ * A request-scoped client which applies the lecturer's JWT and therefore the
+ * existing Row Level Security rules. Use this for ownership checks; reserve
+ * the service-role client for mutations that browsers must never perform.
+ */
+export function createLecturerClient(request: Request) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const authorization = request.headers.get("Authorization") ?? "";
+
+  if (!url || !anonKey || !authorization) {
+    throw new Error("Lecturer request configuration is missing.");
+  }
+
+  return createClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: authorization } },
+  });
+}
+
 export async function requireApprovedLecturer(
   request: Request,
-): Promise<{ admin: ReturnType<typeof createAdminClient>; user: User } | Response> {
+): Promise<{
+  admin: ReturnType<typeof createAdminClient>;
+  lecturer: ReturnType<typeof createLecturerClient>;
+  user: User;
+} | Response> {
   const authorization = request.headers.get("Authorization") ?? "";
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
 
   if (!token) return jsonResponse({ error: "Sign in to continue." }, 401);
 
   const admin = createAdminClient();
+  const lecturer = createLecturerClient(request);
   const { data, error } = await admin.auth.getUser(token);
 
   if (error || !data.user) {
@@ -64,7 +89,7 @@ export async function requireApprovedLecturer(
     return jsonResponse({ error: "Only approved lecturers can manage attendance sessions." }, 403);
   }
 
-  return { admin, user: data.user };
+  return { admin, lecturer, user: data.user };
 }
 
 export function isUuid(value: unknown): value is string {
