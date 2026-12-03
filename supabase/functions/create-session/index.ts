@@ -62,7 +62,7 @@ Deno.serve(async (request) => {
         courseId: body.courseId,
         lecturerId: auth.user.id,
       });
-      return jsonResponse({ error: "We couldn't verify that course." }, 500);
+      return jsonResponse({ error: "We couldn't verify that course.", code: courseError.code, details: courseError.details, hint: courseError.hint }, 500);
     }
     if (!course || course.lecturer_id !== auth.user.id) {
       return jsonResponse({ error: "That course does not belong to your lecturer account." }, 403);
@@ -88,7 +88,7 @@ Deno.serve(async (request) => {
 
     if (insertError || !session) {
       console.error("create-session insert failed", insertError);
-      return jsonResponse({ error: "The attendance session could not be created." }, 500);
+      return jsonResponse({ error: "The attendance session could not be created.", code: insertError?.code, details: insertError?.details, hint: insertError?.hint }, 500);
     }
 
     // The raw token is returned once. Only its SHA-256 hash is stored in Postgres.
