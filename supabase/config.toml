@@ -14,3 +14,6 @@ verify_jwt = true
 
 [functions.student-check-in]
 verify_jwt = false
+
+[functions.admin-review]
+verify_jwt = true
