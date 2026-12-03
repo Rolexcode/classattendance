@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { Bell, LockKeyhole, LogOut, ShieldCheck, UserRound, Save, RefreshCw } from "lucide-react";
 
-type Props = { user: any; onSignOut: () => void; notify: (message: string) => void };
+type Props = { user: any; onSignOut: () => void | Promise<void>; notify: (message: string) => void };
 type LecturerProfile = {
   full_name: string;
   academic_title: string | null;
@@ -166,7 +166,7 @@ export default function SettingsPage({ user, onSignOut, notify }: Props) {
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      onSignOut();
+      await onSignOut();
     } catch (error) {
       console.error("Sign out failed:", error);
       notify("Sign out could not be completed. Please try again.");
