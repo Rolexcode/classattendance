@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Auth from "./components/Auth";
 import SettingsPage from "./components/SettingsPage";
 import NotificationsPage from "./components/NotificationsPage";
@@ -589,46 +589,65 @@ function StudentCheckIn() {
   const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const [distanceMetres, setDistanceMetres] = useState<number | null>(null);
+  const submitting = useRef(false);
+  const fallbackDeviceKey = useRef("");
   const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
   const validToken = /^[a-f0-9]{64}$/i.test(token);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setStatus("locating");
+    if (submitting.current) return;
     setMessage("");
+
     if (!validToken) {
       setStatus("error");
       setMessage("This QR link is invalid. Scan the latest code shared by your lecturer.");
       return;
     }
+    if (!name.trim() || !matric.trim()) {
+      setStatus("error");
+      setMessage("Enter your full name and matric number to continue.");
+      return;
+    }
     if (!navigator.geolocation) {
       setStatus("error");
-      setMessage("Your browser does not support location services.");
+      setMessage("Location services aren't available in this browser. Open the link in Chrome or Safari and try again.");
       return;
     }
 
+    submitting.current = true;
+    setStatus("locating");
     try {
       const position = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true, timeout: 15000, maximumAge: 0,
+          enableHighAccuracy: true, timeout: 20000, maximumAge: 0,
         });
       });
 
-      let deviceKey = "";
+      let deviceKey = fallbackDeviceKey.current;
       try {
         deviceKey = localStorage.getItem("classattendance:device-key") ?? "";
-        if (!deviceKey) {
-          const bytes = crypto.getRandomValues(new Uint8Array(32));
-          deviceKey = Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-          localStorage.setItem("classattendance:device-key", deviceKey);
-        }
       } catch {
+        // Continue with the in-memory identifier when browser storage is blocked.
+      }
+      if (!deviceKey) {
+        if (!globalThis.crypto?.getRandomValues) {
+          throw new Error("This browser can't create a secure check-in identifier. Update your browser and try again.");
+        }
         const bytes = crypto.getRandomValues(new Uint8Array(32));
         deviceKey = Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+        fallbackDeviceKey.current = deviceKey;
+        try {
+          localStorage.setItem("classattendance:device-key", deviceKey);
+        } catch {
+          // The in-memory key remains stable for retries on this page.
+        }
       }
 
       const result = await submitStudentCheckIn({
-        token, name, matric,
+        token,
+        name: name.trim().replace(/\\s+/g, " "),
+        matric: matric.trim().toUpperCase().replace(/\\s+/g, ""),
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracyM: position.coords.accuracy,
@@ -638,14 +657,24 @@ function StudentCheckIn() {
       setStatus("success");
       setMessage("Your attendance has been recorded successfully.");
     } catch (error) {
-      const geoCode = (error as GeolocationPositionError | null)?.code;
+      const geoCode = typeof error === "object" && error !== null && "code" in error
+        ? Number((error as { code: unknown }).code)
+        : null;
       const errorMessage = geoCode === 1
-        ? "Location permission is required to check in."
-        : typeof geoCode === "number"
-          ? "We couldn't get an accurate location. Move to an open area and try again."
-          : error instanceof Error ? error.message : "Check-in could not be completed.";
+        ? "Location permission is required. Allow location access in your browser settings, then try again."
+        : geoCode === 2
+          ? "We couldn't determine your location. Turn on device location and try again."
+          : geoCode === 3
+            ? "Getting your location took too long. Move to an open area and try again."
+            : error instanceof TypeError
+              ? "Connection problem. Check your internet and try submitting again."
+              : error instanceof Error
+                ? error.message
+                : "Check-in could not be completed. Please try again.";
       setStatus("error");
       setMessage(errorMessage);
+    } finally {
+      submitting.current = false;
     }
   }
 
