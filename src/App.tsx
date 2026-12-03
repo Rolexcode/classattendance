@@ -102,19 +102,36 @@ function App() {
 
       if (mounted) setUser(session.user);
 
-      const { data, error } = await supabase
-        .from("lecturer_profiles")
-        .select("verification_status")
-        .eq("id", session.user.id)
-        .single();
+      try {
+        const { data, error } = await supabase
+          .from("lecturer_profiles")
+          .select("verification_status")
+          .eq("id", session.user.id)
+          .single();
 
-      if (!mounted) return;
-
-      setApprovalStatus(error ? "error" : data.verification_status);
-      setAuthLoading(false);
+        if (!mounted) return;
+        setApprovalStatus(error || !data ? "error" : data.verification_status);
+      } catch (error) {
+        console.error("Lecturer profile check failed:", error);
+        if (mounted) setApprovalStatus("error");
+      } finally {
+        if (mounted) setAuthLoading(false);
+      }
     }
 
-    supabase.auth.getSession().then(({ data }) => checkUser(data.session));
+    supabase.auth.getSession()
+      .then(({ data, error }) => {
+        if (error) throw error;
+        return checkUser(data.session);
+      })
+      .catch((error) => {
+        console.error("Session restore failed:", error);
+        if (mounted) {
+          setUser(null);
+          setApprovalStatus(null);
+          setAuthLoading(false);
+        }
+      });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
