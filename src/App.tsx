@@ -646,8 +646,8 @@ function StudentCheckIn() {
 
       const result = await submitStudentCheckIn({
         token,
-        name: name.trim().replace(/\\s+/g, " "),
-        matric: matric.trim().toUpperCase().replace(/\\s+/g, ""),
+        name: name.trim().replace(/\s+/g, " "),
+        matric: matric.trim().toUpperCase().replace(/\s+/g, ""),
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracyM: position.coords.accuracy,
