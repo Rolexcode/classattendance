@@ -147,7 +147,23 @@ Deno.serve(async (request) => {
 
     if (insertError) {
       if (insertError.code === "23505") {
-        return jsonResponse({ error: "This matric number or device has already been used to check in for this session.", code: "DUPLICATE_CHECK_IN" }, 409);
+        const constraint = typeof insertError.message === "string" ? insertError.message : "";
+        if (constraint.includes("attendance_one_matric_per_session")) {
+          return jsonResponse({
+            error: "This matric number has already been used to check in for this session.",
+            code: "MATRIC_ALREADY_CHECKED_IN",
+          }, 409);
+        }
+        if (constraint.includes("attendance_one_device_per_session")) {
+          return jsonResponse({
+            error: "This browser has already been used to check in for this session. Each student must use their own device and browser.",
+            code: "DEVICE_ALREADY_CHECKED_IN",
+          }, 409);
+        }
+        return jsonResponse({
+          error: "A duplicate attendance entry was detected for this session.",
+          code: "DUPLICATE_CHECK_IN",
+        }, 409);
       }
       console.error("attendance insert failed", insertError);
       return jsonResponse({ error: "Your attendance could not be saved. Please try again." }, 500);
