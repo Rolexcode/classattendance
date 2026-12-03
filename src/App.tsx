@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Auth from "./components/Auth";
+import SettingsPage from "./components/SettingsPage";
 import { supabase } from "./lib/supabase";
 import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
 import {
