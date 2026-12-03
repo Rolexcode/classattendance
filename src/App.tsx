@@ -444,7 +444,7 @@ function App() {
           ))}
         </div>
         <div className="sidebar-bottom">
-          <button className="nav-item" onClick={() => notify("Settings will be available after account setup")}><Settings size={18} /><span>Settings</span></button>
+          <button className="nav-item" onClick={() => setActiveNav("Settings")}><Settings size={18} /><span>Settings</span></button>
           <button className="nav-item" onClick={() => notify("Help centre coming soon")}><CircleHelp size={18} /><span>Help & support</span></button>
           <div className="profile-card">
             <div className="profile-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
@@ -517,7 +517,7 @@ function App() {
             </>
           )}
 
-          {activeNav === "Attendance" && (
+          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={() => void supabase.auth.signOut()} notify={notify} />}\n          {activeNav === "Attendance" && (
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
               <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(attendanceRecords.length)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Average attendance" value="—" note="Available when class rosters are connected" icon={<Activity size={18} />} tone="violet" /></section>
