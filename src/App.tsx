@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Auth from "./components/Auth";
 import SettingsPage from "./components/SettingsPage";
+import AdminPage from "./components/AdminPage";
 import { supabase } from "./lib/supabase";
 import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
 import {
@@ -353,6 +354,7 @@ function App() {
   if (authLoading) return <p>Loading your workspace...</p>;
 
   if (!user) return <Auth onAuthenticated={() => { }} />;
+  if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return <AdminPage />;
 
   if (approvalStatus === "error") {
     return (
