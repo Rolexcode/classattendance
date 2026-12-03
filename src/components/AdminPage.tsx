@@ -53,6 +53,17 @@ export default function AdminPage() {
     return (filter === "all" || status === filter) && text.includes(search.toLowerCase());
   }), [applications, filter, search]);
 
+  async function signOut() {
+    setError("");
+    try {
+      const { error: signOutError } = await supabase.auth.signOut();
+      if (signOutError) throw signOutError;
+      window.location.href = "/";
+    } catch (err) {
+      setError(messageFrom(err, "Sign out failed. Please try again."));
+    }
+  }
+
   async function review(item: Application, status: "approved" | "rejected" | "suspended") {
     const label = status === "approved" ? "approve" : status === "rejected" ? "reject" : "suspend";
     if (!window.confirm(`Are you sure you want to ${label} ${item.full_name || "this lecturer"}?`)) return;
@@ -79,7 +90,7 @@ export default function AdminPage() {
     <main className="admin-shell">
       <header className="admin-topbar">
         <a href="/" className="admin-brand"><span className="brand-symbol"><ShieldCheck size={19} /></span> class<span>attendance</span> <small>ADMIN</small></a>
-        <div><button className="outline-button" onClick={() => { window.location.href = "/"; }}><ArrowLeft size={15} /> Lecturer workspace</button><button className="outline-button" onClick={() => void supabase.auth.signOut().then(() => { window.location.href = "/"; })}>Sign out</button></div>
+        <div><button className="outline-button" onClick={() => { window.location.href = "/"; }}><ArrowLeft size={15} /> Lecturer workspace</button><button className="outline-button" onClick={() => void signOut()}>Sign out</button></div>
       </header>
       <section className="admin-content">
         <div className="admin-heading"><div><div className="section-kicker">PLATFORM ADMINISTRATION</div><h1>Lecturer applications</h1><p>Review lecturer registrations and manage access to the workspace.</p></div><button className="outline-button" onClick={() => void loadApplications()} disabled={loading}><RefreshCw size={15} /> Refresh</button></div>
