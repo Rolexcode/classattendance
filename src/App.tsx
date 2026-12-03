@@ -537,7 +537,7 @@ function App() {
             </>
           )}
 
-          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={() => void supabase.auth.signOut()} notify={notify} />}
+          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={async () => { const { error } = await supabase.auth.signOut(); if (error) throw error; }} notify={notify} />}
           {activeNav === "Notifications" && <NotificationsPage onOpenSettings={() => setActiveNav("Settings")} />}
           {activeNav === "Attendance" && (
             <>
