@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Auth from "./components/Auth";
 import SettingsPage from "./components/SettingsPage";
+import NotificationsPage from "./components/NotificationsPage";
 import AdminPage from "./components/AdminPage";
 import { supabase } from "./lib/supabase";
 import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
@@ -478,7 +479,7 @@ function App() {
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div>
           <div className="top-actions">
             <span className="demo-pill"><span></span> LIVE DATA</span>
-            <button className="icon-button" onClick={() => notify("You're all caught up")} aria-label="Notifications"><Bell size={18} /><i></i></button>
+            <button className="icon-button" onClick={() => setActiveNav("Notifications")} aria-label="Notifications"><Bell size={18} /><i></i></button>
             <div className="top-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
           </div>
         </header>
@@ -536,7 +537,9 @@ function App() {
             </>
           )}
 
-          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={() => void supabase.auth.signOut()} notify={notify} />}\n          {activeNav === "Attendance" && (
+          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={() => void supabase.auth.signOut()} notify={notify} />}
+          {activeNav === "Notifications" && <NotificationsPage onOpenSettings={() => setActiveNav("Settings")} />}
+          {activeNav === "Attendance" && (
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
               <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(attendanceRecords.length)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Average attendance" value="—" note="Available when class rosters are connected" icon={<Activity size={18} />} tone="violet" /></section>
