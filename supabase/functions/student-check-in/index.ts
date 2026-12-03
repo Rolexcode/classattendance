@@ -128,46 +128,32 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "Too many check-in attempts from this device or network. Wait a few minutes and try again.", code: "RATE_LIMITED" }, 429);
     }
 
-    const { data: record, error: insertError } = await admin
-      .from("attendance_records")
-      .insert({
-        session_id: session.id,
-        student_name: studentName,
-        matric_number: matricNumber,
-        normalized_matric_number: matricNumber,
-        device_key_hash: deviceHash,
-        student_latitude: latitude,
-        student_longitude: longitude,
-        student_accuracy_m: accuracyM,
-        distance_from_lecturer_m: Math.round(distanceM * 10) / 10,
-        verification_status: "accepted",
-      })
-      .select("id, submitted_at, verification_status, distance_from_lecturer_m")
-      .single();
+    const { data: result, error: insertError } = await admin.rpc("record_student_check_in", {
+      p_session_id: session.id,
+      p_student_name: studentName,
+      p_matric_number: matricNumber,
+      p_device_hash: deviceHash,
+      p_latitude: latitude,
+      p_longitude: longitude,
+      p_accuracy_m: accuracyM,
+      p_distance_m: Math.round(distanceM * 10) / 10,
+    });
 
-    if (insertError) {
-      if (insertError.code === "23505") {
-        const constraint = typeof insertError.message === "string" ? insertError.message : "";
-        if (constraint.includes("attendance_one_matric_per_session")) {
-          return jsonResponse({
-            error: "This matric number has already been used to check in for this session.",
-            code: "MATRIC_ALREADY_CHECKED_IN",
-          }, 409);
-        }
-        if (constraint.includes("attendance_one_device_per_session")) {
-          return jsonResponse({
-            error: "This browser has already been used to check in for this session. Each student must use their own device and browser.",
-            code: "DEVICE_ALREADY_CHECKED_IN",
-          }, 409);
-        }
-        return jsonResponse({
-          error: "A duplicate attendance entry was detected for this session.",
-          code: "DUPLICATE_CHECK_IN",
-        }, 409);
-      }
-      console.error("attendance insert failed", insertError);
+    if (insertError || !result || typeof result !== "object") {
+      console.error("atomic attendance insert failed", insertError);
       return jsonResponse({ error: "Your attendance could not be saved. Please try again." }, 500);
     }
+
+    if (result.ok !== true) {
+      const status = result.code === "SESSION_NOT_ACTIVE" ||
+        result.code === "SESSION_NOT_OPEN" ||
+        result.code === "SESSION_EXPIRED" ||
+        result.code === "MATRIC_ALREADY_CHECKED_IN" ||
+        result.code === "DEVICE_ALREADY_CHECKED_IN" ? 409 : 500;
+      return jsonResponse({ error: result.error, code: result.code }, status);
+    }
+
+    const record = result.attendance;
 
     return jsonResponse({
       success: true,
