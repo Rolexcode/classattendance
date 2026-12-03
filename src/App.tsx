@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Auth from "./components/Auth";
 import SettingsPage from "./components/SettingsPage";
 import NotificationsPage from "./components/NotificationsPage";
@@ -370,7 +370,6 @@ function App() {
     { label: "Attendance", icon: CalendarDays },
   ];
 
-  if (window.location.pathname.startsWith("/check-in/")) return <StudentCheckIn />;
   if (authLoading) return <p>Loading your workspace...</p>;
 
   if (!user) return <Auth onAuthenticated={() => { }} />;
