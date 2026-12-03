@@ -22,17 +22,24 @@ async function invoke<T>(functionName: string, body: Record<string, unknown>): P
   const { data, error } = await supabase.functions.invoke<T>(functionName, { body });
 
   if (error) {
-    let message = error.message || "The request could not be completed.";
+    let payload: Record<string, unknown> = {};
     const context = (error as { context?: unknown }).context;
     if (context instanceof Response) {
       try {
-        const payload = await context.clone().json() as { error?: string };
-        if (payload.error) message = payload.error;
+        payload = await context.clone().json() as Record<string, unknown>;
       } catch {
-        // Keep the SDK's error message if the response is not JSON.
+        // Keep the SDK message if the response is not JSON.
       }
+      const enriched = new Error(
+        typeof payload.error === "string" ? payload.error : error.message || "The request could not be completed.",
+      ) as Error & Record<string, unknown>;
+      enriched.status = context.status;
+      for (const key of ["code", "details", "hint"] as const) {
+        if (typeof payload[key] === "string") enriched[key] = payload[key];
+      }
+      throw enriched;
     }
-    throw new Error(message);
+    throw error;
   }
 
   if (!data) throw new Error("The server returned an empty response.");
