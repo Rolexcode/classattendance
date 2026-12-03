@@ -170,6 +170,8 @@ function App() {
   const [activating, setActivating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const totalStudents = courses.reduce((sum, course) => sum + course.students, 0);
   const currentSession = sessions.find((session) => session.status === "Active");
@@ -182,6 +184,7 @@ function App() {
     if (!user || approvalStatus !== "approved") return;
     let cancelled = false;
     setDataLoading(true);
+    setWorkspaceError("");
     Promise.all([listLecturerCourses(), listLecturerSessions(), listLecturerAttendanceRecords()])
       .then(([courseRows, sessionRows, records]) => {
         if (cancelled) return;
@@ -196,11 +199,11 @@ function App() {
         setAttendanceRecords(records);
       })
       .catch((error) => {
-        if (!cancelled) setToast(error instanceof Error ? error.message : "Could not load your workspace.");
+        if (!cancelled) setWorkspaceError(error instanceof Error ? error.message : "Could not load your workspace.");
       })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
-  }, [user, approvalStatus]);
+  }, [user, approvalStatus, refreshKey]);
 
   useEffect(() => {
     if (!selectedCourse && courses.length > 0) setSelectedCourse(courses[0]);
@@ -478,13 +481,13 @@ function App() {
         <header className="topbar">
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div>
           <div className="top-actions">
-            <span className="demo-pill"><span></span> LIVE DATA</span>
+            <span className="demo-pill">LECTURER WORKSPACE</span>
             <button className="icon-button" onClick={() => setActiveNav("Notifications")} aria-label="Notifications"><Bell size={18} /><i></i></button>
             <div className="top-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
           </div>
         </header>
 
-        <div className="content">{dataLoading && <p className="field-hint">Loading your live workspace…</p>}
+        <div className="content">{dataLoading && <p className="field-hint">Loading your workspace…</p>}{workspaceError && <div className="workspace-load-error" role="alert"><span>{workspaceError}</span><button className="outline-button" onClick={() => setRefreshKey((value) => value + 1)}>Try again</button></div>}
           {activeNav === "Overview" && (
             <>
               <section className="welcome-row">
@@ -505,8 +508,8 @@ function App() {
                     <div><strong>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.code : "No active session"}</strong><p>{currentSession ? courses.find((c) => c.id === currentSession.courseId)?.title : "Activate a prepared session when you arrive at the venue."}</p></div>
                     {currentSession && <button className="more-button" onClick={() => void openSessionQr(currentSession)}><MoreHorizontal size={19} /></button>}
                   </div>
-                  <div className="attendance-progress"><div className="progress-copy"><strong>{currentSession?.present ?? 0} <span>/ {currentSession ? (courses.find((course) => course.id === currentSession.courseId)?.students || "—") : "—"}</span></strong><small>Students checked in</small></div><strong className="progress-percent">{currentSession ? "LIVE" : "—"}</strong></div>
-                  <div className="progress-track"><span style={{ width: currentSession ? "10%" : "0%" }}></span></div>
+                  <div className="attendance-progress"><div className="progress-copy"><strong>{currentSession?.present ?? 0} <span>/ {currentSession ? (courses.find((course) => course.id === currentSession.courseId)?.students || "—") : "—"}</span></strong><small>Students checked in</small></div><strong className="progress-percent">{currentSession ? (courses.find((course) => course.id === currentSession.courseId)?.students ? `${Math.min(100, Math.round(currentSession.present / (courses.find((course) => course.id === currentSession.courseId)!.students) * 100))}%` : "LIVE") : "—"}</strong></div>
+                  <div className="progress-track"><span style={{ width: currentSession ? `${courses.find((course) => course.id === currentSession.courseId)?.students ? Math.min(100, currentSession.present / courses.find((course) => course.id === currentSession.courseId)!.students * 100) : 0}%` : "0%" }}></span></div>
                   <div className="live-meta"><span><Clock3 size={14} /> {currentSession ? currentSession.time : "Not started"}</span><span><MapPin size={14} /> {currentSession?.radius ?? "—"}m radius</span><span><Zap size={14} /> Server verified</span></div>
                   <div className="panel-footer"><button className="text-button" onClick={() => setActiveNav("Attendance")}>View attendance <ArrowUpRight size={15} /></button>{currentSession && <button className="outline-button" onClick={() => void openSessionQr(currentSession)}>Open session</button>}</div>
                 </div>
