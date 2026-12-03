@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import Auth from "./components/Auth";
-import SettingsPage from "./components/SettingsPage";
-import NotificationsPage from "./components/NotificationsPage";
-import AdminPage from "./components/AdminPage";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+
+const Auth = lazy(() => import("./components/Auth"));
+const SettingsPage = lazy(() => import("./components/SettingsPage"));
+const NotificationsPage = lazy(() => import("./components/NotificationsPage"));
+const AdminPage = lazy(() => import("./components/AdminPage"));
+
+function DeferredScreen({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<main className="student-checkin"><p>Loading…</p></main>}>{children}</Suspense>;
+}
 import { supabase } from "./lib/supabase";
 import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
 import {
@@ -372,8 +377,8 @@ function App() {
 
   if (authLoading) return <p>Loading your workspace...</p>;
 
-  if (!user) return <Auth onAuthenticated={() => { }} />;
-  if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return <AdminPage />;
+  if (!user) return <DeferredScreen><Auth onAuthenticated={() => { }} /></DeferredScreen>;
+  if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return <DeferredScreen><AdminPage /></DeferredScreen>;
 
   if (approvalStatus === "error") {
     return (
@@ -538,8 +543,8 @@ function App() {
             </>
           )}
 
-          {activeNav === "Settings" && <SettingsPage user={user} onSignOut={async () => { const { error } = await supabase.auth.signOut(); if (error) throw error; }} notify={notify} />}
-          {activeNav === "Notifications" && <NotificationsPage onOpenSettings={() => setActiveNav("Settings")} />}
+          {activeNav === "Settings" && <DeferredScreen><SettingsPage user={user} onSignOut={async () => { const { error } = await supabase.auth.signOut(); if (error) throw error; }} notify={notify} /></DeferredScreen>}
+          {activeNav === "Notifications" && <DeferredScreen><NotificationsPage onOpenSettings={() => setActiveNav("Settings")} /></DeferredScreen>}
           {activeNav === "Attendance" && (
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
