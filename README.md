@@ -17,7 +17,7 @@ ClassAttendance helps lecturers create attendance sessions, share or print sessi
 ## Initial technology direction
 
 - Frontend: React + TypeScript + Vite
-- Hosting: Cloudflare Pages
+- Hosting: Vercel
 - Database: PostgreSQL through Supabase during prototyping
 - Server-side validation: Supabase Edge Functions / PostgreSQL constraints
 - Exports: CSV first, XLSX afterwards
@@ -40,4 +40,4 @@ npm run dev
 - Session creation, activation, closing and QR rotation are implemented as authenticated Supabase Edge Functions.
 - Student check-in is implemented as a public Edge Function with server-side token, time-window, GPS-distance, accuracy, duplicate and rate-limit checks.
 - The lecturer UI uses server-created sessions and one-time QR tokens; the student route submits real check-in requests.
-- Apply migration `supabase/migrations/0003_secure_attendance_lifecycle.sql` and deploy the Edge Functions before testing the live attendance flow.
+- Apply all migrations and deploy the Edge Functions before testing the live attendance flow. The latest laptop setup, admin configuration, cleanup scheduling, and live acceptance checklist is in [docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md](docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md).
