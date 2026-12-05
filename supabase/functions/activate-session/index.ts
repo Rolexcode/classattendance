@@ -38,13 +38,25 @@ Deno.serve(async (request) => {
     if (sessionError) return jsonResponse({ error: "We couldn't load this session." }, 500);
     if (!session) return jsonResponse({ error: "Attendance session not found." }, 404);
 
-    const { data: course, error: courseError } = await auth.admin
+    // Verify course ownership with the lecturer's JWT and the courses table's
+    // RLS policy, matching the ownership check used when creating a session.
+    const { data: course, error: courseError } = await auth.lecturer
       .from("courses")
-      .select("lecturer_id")
+      .select("id, lecturer_id")
       .eq("id", session.course_id)
       .maybeSingle();
 
-    if (courseError) return jsonResponse({ error: "We couldn't verify session ownership." }, 500);
+    if (courseError) {
+      console.error("activate-session course ownership lookup failed", {
+        code: courseError.code,
+        message: courseError.message,
+        hint: courseError.hint,
+        details: courseError.details,
+        sessionId: body.sessionId,
+        lecturerId: auth.user.id,
+      });
+      return jsonResponse({ error: "We couldn't verify session ownership." }, 500);
+    }
     if (!course || course.lecturer_id !== auth.user.id) {
       return jsonResponse({ error: "You cannot activate another lecturer's session." }, 403);
     }
