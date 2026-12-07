@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ArrowUpRight, Check, MapPin, QrCode, ShieldCheck } from "lucide-react";
 import { submitStudentCheckIn } from "../lib/attendance";
+import { getBestLocation } from "../lib/location";
 
 export default function StudentCheckIn() {
   const [name, setName] = useState("");
@@ -37,11 +38,7 @@ export default function StudentCheckIn() {
     submitting.current = true;
     setStatus("locating");
     try {
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true, timeout: 20000, maximumAge: 0,
-        });
-      });
+      const position = await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
 
       let deviceKey = fallbackDeviceKey.current;
       try {
@@ -84,7 +81,7 @@ export default function StudentCheckIn() {
         : geoCode === 2
           ? "We couldn't determine your location. Turn on device location and try again."
           : geoCode === 3
-            ? "Getting your location took too long. Move to an open area and try again."
+            ? "Getting your location took too long. Keep location enabled and try again."
             : error instanceof TypeError
               ? "Connection problem. Check your internet and try submitting again."
               : error instanceof Error
@@ -125,10 +122,10 @@ export default function StudentCheckIn() {
           <form onSubmit={submit} className="student-form">
             <label>Full name<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" /></label>
             <label>Matric number<input required minLength={3} maxLength={40} value={matric} onChange={(event) => setMatric(event.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
-            <div className="student-location-note"><MapPin size={17} /><span><strong>One-time location check</strong><small>Your location is requested only when you submit. It is not continuously tracked.</small></span></div>
+            <div className="student-location-note"><MapPin size={17} /><span><strong>One-time location check</strong><small>Your location is requested only after you submit. We collect readings briefly to find the most accurate fix; you are not continuously tracked.</small></span></div>
             {status === "error" && <p className="student-error" role="alert">{message}</p>}
             <button className="primary-button student-submit" disabled={status === "locating" || !validToken}>
-              {status === "locating" ? "Verifying attendance..." : "Submit attendance"} <ArrowUpRight size={16} />
+              {status === "locating" ? "Finding your best location..." : "Submit attendance"} <ArrowUpRight size={16} />
             </button>
           </form>
         )}

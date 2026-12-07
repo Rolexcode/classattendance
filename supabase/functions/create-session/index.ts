@@ -32,8 +32,8 @@ Deno.serve(async (request) => {
         durationMinutes < 15 || durationMinutes > 360) {
       return jsonResponse({ error: "Session duration must be between 15 minutes and 6 hours." }, 400);
     }
-    if (!isFiniteNumber(radius) || !Number.isInteger(radius) || radius < 10 || radius > 500) {
-      return jsonResponse({ error: "The permitted radius must be between 10 and 500 metres." }, 400);
+    if (!isFiniteNumber(radius) || !Number.isInteger(radius) || radius < 30 || radius > 500) {
+      return jsonResponse({ error: "The permitted radius must be between 30 and 500 metres." }, 400);
     }
 
     const now = Date.now();
