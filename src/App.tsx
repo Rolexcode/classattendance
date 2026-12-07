@@ -176,6 +176,7 @@ function App() {
   const [courseTitle, setCourseTitle] = useState("");
   const [courseLevel, setCourseLevel] = useState("300 Level");
   const [courseCount, setCourseCount] = useState("100");
+  const [courseFormError, setCourseFormError] = useState("");
   const [sessionRadius, setSessionRadius] = useState("50");
   const [customSessionRadius, setCustomSessionRadius] = useState("150");
   const [sessionDate, setSessionDate] = useState(localDateValue());
@@ -233,6 +234,13 @@ function App() {
 
   async function createCourse(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setCourseFormError("");
+    const normalizedCode = courseCode.replace(/\s+/g, "").toLowerCase();
+    const existing = courses.find((item) => item.code.replace(/\s+/g, "").toLowerCase() === normalizedCode);
+    if (existing) {
+      setCourseFormError(`You already have ${existing.code} (${existing.title}). Use "Create session" on that course instead of adding it again.`);
+      return;
+    }
     setSaving(true);
     try {
       const row = await createLecturerCourse({
@@ -253,6 +261,10 @@ function App() {
     } catch (error) {
       console.error("Course creation failed:", error);
       const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
+      if (value.code === "23505") {
+        setCourseFormError("You already have a course with this code. Use \"Create session\" on it instead of adding it again.");
+        return;
+      }
       const message = typeof value.message === "string" ? value.message : error instanceof Error ? error.message : "The request failed without a readable error message.";
       setDiagnostic({
         operation: "Create course", message,
@@ -288,7 +300,10 @@ function App() {
       setSessions((items) => [session, ...items]);
       setShowSessionModal(false);
       setActiveNav("Attendance");
-      notify("Session saved to your attendance schedule. Open it to view and share the QR.");
+      setSelectedSession(session);
+      setQrToken(result.token);
+      setShowQrModal(true);
+      notify("Session created. Share the QR, then tap Activate location when you reach the venue.");
     } catch (error) {
       const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
       setDiagnostic({
@@ -595,7 +610,7 @@ function App() {
               <section className="panel courses-panel">
                 <div className="panel-heading"><div><div className="section-kicker">YOUR TEACHING</div><h2>Courses overview</h2></div><button className="text-button" onClick={() => setActiveNav("Courses")}>All courses <ArrowUpRight size={15} /></button></div>
                 <div className="course-table-wrap"><table><thead><tr><th>COURSE</th><th>LEVEL</th><th>EXPECTED STUDENTS</th><th>LAST SESSION</th><th></th></tr></thead><tbody>
-                  {courses.map((course) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong><small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{sessions.find((session) => session.courseId === course.id)?.date ?? "No session yet"}</td><td><button className="row-more" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}><MoreHorizontal size={18} /></button></td></tr>)}
+                  {courses.map((course) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong><small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{sessions.find((session) => session.courseId === course.id)?.date ?? "No session yet"}</td><td><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session</button></td></tr>)}
                 </tbody></table></div>
               </section>
             </>
@@ -605,7 +620,7 @@ function App() {
             <>
               <section className="welcome-row"><div><div className="date-line">YOUR TEACHING WORKSPACE</div><h1>Your courses</h1><p>Manage the courses you teach and prepare attendance for each lecture.</p></div><button className="primary-button" onClick={() => setShowCourseModal(true)}><Plus size={17} /> Add course</button></section>
               <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search courses..." /></div><button className="outline-button" onClick={() => setSearch("")}><Filter size={16} /> Clear filters</button></div>
-              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span><button className="row-more"><MoreHorizontal size={18} /></button></div><div className="course-code">{course.code}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></div></article>)}
+              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span></div><div className="course-code">{course.code}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></div></article>)}
                 <button className="add-course-card" onClick={() => setShowCourseModal(true)}><span><Plus size={20} /></span><strong>Add another course</strong><small>Set up a course in seconds</small></button>
               </section>
             </>
@@ -625,7 +640,7 @@ function App() {
         </div>
       </main>
 
-      {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => setShowCourseModal(false)}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div><label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowCourseModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
+      {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => { setCourseCode(e.target.value); setCourseFormError(""); }} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div>{courseFormError && <p role="alert" style={{ color: "#b42318", fontSize: 13, margin: "4px 0 0" }}>{courseFormError}</p>}<label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
 
       {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select required value={selectedCourse?.id ?? ""} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? null)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option><option value="200">200 metres</option><option value="250">250 metres</option><option value="300">300 metres</option><option value="500">500 metres</option><option value="custom">Custom range</option></select></label>{sessionRadius === "custom" && <label>Custom radius (30–500 metres)<input type="number" min="30" max="500" step="1" required value={customSessionRadius} onChange={(e) => setCustomSessionRadius(e.target.value)} placeholder="Enter radius in metres" /><small className="field-hint">Choose a radius that covers your lecture venue.</small></label>}<label>Session duration<select value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving || !selectedCourse}>{saving ? "Creating session..." : <><QrCode size={16} /> Generate QR code</>}</button></div></form></div>}
 
@@ -644,7 +659,7 @@ function App() {
             <button className="outline-button" disabled={!qrToken} onClick={() => window.print()}><Download size={16} /> Print QR</button>
             <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>
             <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>
-            {!qrToken && selectedSession.status === "Scheduled" && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
+            {!qrToken && (selectedSession.status === "Scheduled" || selectedSession.status === "Active") && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
             {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate location"}</button>}
             {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
             {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
