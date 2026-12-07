@@ -27,7 +27,7 @@ Deno.serve(async (request) => {
     if (sessionError) return jsonResponse({ error: "We couldn't load this session." }, 500);
     if (!session) return jsonResponse({ error: "Attendance session not found." }, 404);
 
-    const { data: course, error: courseError } = await auth.admin
+    const { data: course, error: courseError } = await auth.lecturer
       .from("courses")
       .select("lecturer_id")
       .eq("id", session.course_id)
