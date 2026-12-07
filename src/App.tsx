@@ -9,6 +9,7 @@ function DeferredScreen({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<main className="student-checkin"><p>Loading…</p></main>}>{children}</Suspense>;
 }
 import { supabase } from "./lib/supabase";
+import { getBestLocation } from "./lib/location";
 import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
 import {
   activateAttendanceSession,
@@ -176,6 +177,7 @@ function App() {
   const [courseLevel, setCourseLevel] = useState("300 Level");
   const [courseCount, setCourseCount] = useState("100");
   const [sessionRadius, setSessionRadius] = useState("50");
+  const [customSessionRadius, setCustomSessionRadius] = useState("150");
   const [sessionDate, setSessionDate] = useState(localDateValue());
   const [sessionTime, setSessionTime] = useState(localTimeValue());
   const [sessionDuration, setSessionDuration] = useState("120");
@@ -279,7 +281,7 @@ function App() {
         courseId: selectedCourse.id,
         scheduledStart: start.toISOString(),
         durationMinutes: Number(sessionDuration),
-        allowedRadiusM: Number(sessionRadius),
+        allowedRadiusM: Number(sessionRadius === "custom" ? customSessionRadius : sessionRadius),
       });
       const session = { ...mapSession(result.session), qrToken: result.token };
       sessionStorage.setItem(`classattendance:qr:${session.id}`, result.token);
@@ -377,11 +379,7 @@ function App() {
     setActivating(true);
     try {
       if (!navigator.geolocation) throw new Error("Location is not supported by this browser.");
-      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true, timeout: 15000, maximumAge: 0,
-        });
-      });
+      const position = await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
       await activateAttendanceSession(selectedSession.id, {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
@@ -629,7 +627,7 @@ function App() {
 
       {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => setShowCourseModal(false)}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => setCourseCode(e.target.value)} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div><label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowCourseModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
 
-      {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select required value={selectedCourse?.id ?? ""} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? null)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="20">20 metres</option><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option></select></label><label>Session duration<select value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving || !selectedCourse}>{saving ? "Creating session..." : <><QrCode size={16} /> Generate QR code</>}</button></div></form></div>}
+      {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select required value={selectedCourse?.id ?? ""} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? null)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="20">20 metres</option><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option><option value="200">200 metres</option><option value="250">250 metres</option><option value="300">300 metres</option><option value="500">500 metres</option><option value="custom">Custom range</option></select></label>{sessionRadius === "custom" && <label>Custom radius (10–500 metres)<input type="number" min="10" max="500" step="1" required value={customSessionRadius} onChange={(e) => setCustomSessionRadius(e.target.value)} placeholder="Enter radius in metres" /><small className="field-hint">Choose a radius that covers your lecture venue.</small></label>}<label>Session duration<select value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving || !selectedCourse}>{saving ? "Creating session..." : <><QrCode size={16} /> Generate QR code</>}</button></div></form></div>}
 
       {showQrModal && selectedSession && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowQrModal(false); }}>
         <div className="modal qr-modal">
