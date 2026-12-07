@@ -66,7 +66,7 @@ Deno.serve(async (request) => {
     const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
     if (accuracyM > maxAccuracy) {
       return jsonResponse({
-        error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Move to an open area and retry.`,
+        error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Keep location enabled and retry. Indoor GPS may take longer to settle.`,
         code: "LECTURER_LOCATION_INACCURATE",
       }, 400);
     }
