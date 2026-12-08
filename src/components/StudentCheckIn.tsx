@@ -4,6 +4,7 @@ import { checkProximity,submitStudentCheckIn,type ProximitySignal } from "../lib
 import { getBestLocation } from "../lib/location";
 import { getDeviceKey } from "../lib/deviceKey";
 import { useLiveLocation } from "../lib/useLiveLocation";
+import "../signal.css";
 const copy:Record<ProximitySignal,{title:string;detail:string;level:number}>={searching:{title:"Finding your location",detail:"Keep location enabled while we look for the lecture venue.",level:0},far:{title:"Still some distance away",detail:"Move towards the lecture venue.",level:1},approaching:{title:"Getting closer",detail:"You are getting closer to the attendance area.",level:2},within_range:{title:"You are within the attendance area",detail:"You can submit your attendance when ready.",level:4},uncertain:{title:"Checking your position",detail:"GPS is not precise enough to confirm proximity yet.",level:1},unavailable:{title:"Signal unavailable",detail:"The session signal is unavailable. Submission is still independently verified.",level:0}};
 export default function StudentCheckIn(){
  const [name,setName]=useState(""),[matric,setMatric]=useState(""),[status,setStatus]=useState<"idle"|"locating"|"success"|"error">("idle"),[message,setMessage]=useState(""),[signal,setSignal]=useState<ProximitySignal>("searching");
