@@ -199,3 +199,6 @@ export async function expireStaleSessions(): Promise<void> {
   const { error } = await supabase.rpc("expire_stale_sessions");
   if (error) console.warn("Could not close timed-out sessions:", error.message);
 }
+
+export type ProximitySignal = "searching" | "far" | "approaching" | "within_range" | "uncertain" | "unavailable";
+export async function checkProximity(input:{token:string;latitude:number;longitude:number;accuracyM:number;deviceKey:string}):Promise<{state:ProximitySignal}>{return invoke("proximity-check",input as unknown as Record<string,unknown>);}
