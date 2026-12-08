@@ -1,135 +1,15 @@
-import { useRef, useState } from "react";
-import { ArrowUpRight, Check, MapPin, QrCode, ShieldCheck } from "lucide-react";
-import { submitStudentCheckIn } from "../lib/attendance";
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight,Check,MapPin,QrCode,ShieldCheck } from "lucide-react";
+import { checkProximity,submitStudentCheckIn,type ProximitySignal } from "../lib/attendance";
 import { getBestLocation } from "../lib/location";
-
-export default function StudentCheckIn() {
-  const [name, setName] = useState("");
-  const [matric, setMatric] = useState("");
-  const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
-  const [message, setMessage] = useState("");
-  const submitting = useRef(false);
-  const fallbackDeviceKey = useRef("");
-  const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
-  const validToken = /^[a-f0-9]{64}$/i.test(token);
-
-  async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting.current) return;
-    setMessage("");
-
-    if (!validToken) {
-      setStatus("error");
-      setMessage("This QR link is invalid. Scan the latest code shared by your lecturer.");
-      return;
-    }
-    if (!name.trim() || !matric.trim()) {
-      setStatus("error");
-      setMessage("Enter your full name and matric number to continue.");
-      return;
-    }
-    if (!navigator.geolocation) {
-      setStatus("error");
-      setMessage("Location services aren't available in this browser. Open the link in Chrome or Safari and try again.");
-      return;
-    }
-
-    submitting.current = true;
-    setStatus("locating");
-    try {
-      const position = await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
-
-      let deviceKey = fallbackDeviceKey.current;
-      try {
-        deviceKey = localStorage.getItem("classattendance:device-key") ?? "";
-      } catch {
-        // Continue with the in-memory identifier when browser storage is blocked.
-      }
-      if (!deviceKey) {
-        if (!globalThis.crypto?.getRandomValues) {
-          throw new Error("This browser can't create a secure check-in identifier. Update your browser and try again.");
-        }
-        const bytes = crypto.getRandomValues(new Uint8Array(32));
-        deviceKey = Array.from(bytes).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-        fallbackDeviceKey.current = deviceKey;
-        try {
-          localStorage.setItem("classattendance:device-key", deviceKey);
-        } catch {
-          // The in-memory key remains stable for retries on this page.
-        }
-      }
-
-      const result = await submitStudentCheckIn({
-        token,
-        name: name.trim().replace(/\s+/g, " "),
-        matric: matric.trim().toUpperCase().replace(/\s+/g, ""),
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracyM: position.coords.accuracy,
-        deviceKey,
-      });
-      setStatus("success");
-      setMessage("Your attendance has been recorded successfully.");
-    } catch (error) {
-      const geoCode = typeof error === "object" && error !== null && "code" in error
-        ? Number((error as { code: unknown }).code)
-        : null;
-      const errorMessage = geoCode === 1
-        ? "Location permission is required. Allow location access in your browser settings, then try again."
-        : geoCode === 2
-          ? "We couldn't determine your location. Turn on device location and try again."
-          : geoCode === 3
-            ? "Getting your location took too long. Keep location enabled and try again."
-            : error instanceof TypeError
-              ? "Connection problem. Check your internet and try submitting again."
-              : error instanceof Error
-                ? error.message
-                : "Check-in could not be completed. Please try again.";
-      setStatus("error");
-      setMessage(errorMessage);
-    } finally {
-      submitting.current = false;
-    }
-  }
-
-  return (
-    <main className="student-checkin">
-      <header className="student-brand">
-        <span className="brand-symbol"><QrCode size={20} /></span>
-        <strong>class<span>attendance</span></strong>
-      </header>
-      <section className="student-card">
-        <div className="student-check-icon"><QrCode size={24} /></div>
-        <div className="section-kicker">STUDENT CHECK-IN</div>
-        <h1>Mark your attendance</h1>
-        <p className="student-intro">Enter your details and share your location once. The server checks the active session and permitted attendance area.</p>
-        <div className="student-session">
-          <span>SESSION CODE</span>
-          <strong>{validToken ? token.slice(-8).toUpperCase() : "INVALID QR"}</strong>
-          <span className="status-tag scheduled">Location checked at submission</span>
-        </div>
-        {status === "success" ? (
-          <div className="checkin-success">
-            <span><Check size={22} /></span>
-            <h2>Attendance recorded</h2>
-            <p>{message}</p>
-            <small>{name} · {matric}</small>
-          </div>
-        ) : (
-          <form onSubmit={submit} className="student-form">
-            <label>Full name<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" /></label>
-            <label>Matric number<input required minLength={3} maxLength={40} value={matric} onChange={(event) => setMatric(event.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
-            <div className="student-location-note"><MapPin size={17} /><span><strong>One-time location check</strong><small>Your location is requested only after you submit. We collect readings briefly to find the most accurate fix; you are not continuously tracked.</small></span></div>
-            {status === "error" && <p className="student-error" role="alert">{message}</p>}
-            <button className="primary-button student-submit" disabled={status === "locating" || !validToken}>
-              {status === "locating" ? "Finding your best location..." : "Submit attendance"} <ArrowUpRight size={16} />
-            </button>
-          </form>
-        )}
-        <p className="student-footnote"><ShieldCheck size={14} /> GPS checks reduce proxy attendance but cannot guarantee physical presence or prevent location spoofing.</p>
-      </section>
-      <footer className="student-footer">© 2026 ClassAttendance · Built for better classrooms</footer>
-    </main>
-  );
+import { getDeviceKey } from "../lib/deviceKey";
+import { useLiveLocation } from "../lib/useLiveLocation";
+const copy:Record<ProximitySignal,{title:string;detail:string;level:number}>={searching:{title:"Finding your location",detail:"Keep location enabled while we look for the lecture venue.",level:0},far:{title:"Still some distance away",detail:"Move towards the lecture venue.",level:1},approaching:{title:"Getting closer",detail:"You are getting closer to the attendance area.",level:2},within_range:{title:"You are within the attendance area",detail:"You can submit your attendance when ready.",level:4},uncertain:{title:"Checking your position",detail:"GPS is not precise enough to confirm proximity yet.",level:1},unavailable:{title:"Signal unavailable",detail:"The session signal is unavailable. Submission is still independently verified.",level:0}};
+export default function StudentCheckIn(){
+ const [name,setName]=useState(""),[matric,setMatric]=useState(""),[status,setStatus]=useState<"idle"|"locating"|"success"|"error">("idle"),[message,setMessage]=useState(""),[signal,setSignal]=useState<ProximitySignal>("searching");
+ const submitting=useRef(false),lastAt=useRef(0),inFlight=useRef(false);const token=window.location.pathname.split("/").filter(Boolean).at(-1)??"",valid=/^[a-f0-9]{64}$/i.test(token);const live=useLiveLocation(status!=="success"&&valid);
+ useEffect(()=>{const p=live.position;if(!p||status==="success"||status==="locating"||inFlight.current||Date.now()-lastAt.current<4500)return;if(p.coords.accuracy>100){setSignal("uncertain");return;}inFlight.current=true;lastAt.current=Date.now();checkProximity({token,latitude:p.coords.latitude,longitude:p.coords.longitude,accuracyM:p.coords.accuracy,deviceKey:getDeviceKey()}).then(r=>setSignal(r.state)).catch(()=>setSignal("unavailable")).finally(()=>{inFlight.current=false;});},[live.position,status,token]);
+ async function submit(e:React.FormEvent<HTMLFormElement>){e.preventDefault();if(submitting.current)return;setMessage("");if(!valid){setStatus("error");setMessage("This QR link is invalid. Scan the latest code shared by your lecturer.");return;}if(!name.trim()||!matric.trim()){setStatus("error");setMessage("Enter your full name and matric number to continue.");return;}if(!navigator.geolocation){setStatus("error");setMessage("Location services are not available in this browser.");return;}submitting.current=true;setStatus("locating");try{const p=await getBestLocation({durationMs:20000,targetAccuracyM:25});await submitStudentCheckIn({token,name:name.trim().replace(/\\s+/g," "),matric:matric.trim().toUpperCase().replace(/\\s+/g,""),latitude:p.coords.latitude,longitude:p.coords.longitude,accuracyM:p.coords.accuracy,deviceKey:getDeviceKey()});setStatus("success");setMessage("Your attendance has been recorded successfully.");}catch(err){const c=typeof err==="object"&&err!==null&&"code"in err?Number((err as {code:unknown}).code):null;setStatus("error");setMessage(c===1?"Location permission is required. Allow it in browser settings.":c===2?"We could not determine your location.":c===3?"Getting your location took too long.":err instanceof TypeError?"Connection problem. Check your internet and retry.":err instanceof Error?err.message:"Check-in could not be completed.");}finally{submitting.current=false;}}
+ const info=copy[signal],gps=live.errorCode===1?"Location permission is blocked.":live.accuracyM!==null?"GPS precision: about ±"+Math.round(live.accuracyM)+"m":"Waiting for GPS";const barClass="signal-bars "+(signal==="searching"?"searching":signal==="within_range"?"level-good":signal==="far"?"level-bad":"level-ok");
+ return <main className="student-checkin"><header className="student-brand"><span className="brand-symbol"><QrCode size={20}/></span><strong>class<span>attendance</span></strong></header><section className="student-card"><div className="student-check-icon"><QrCode size={24}/></div><div className="section-kicker">STUDENT CHECK-IN</div><h1>Mark your attendance</h1><p className="student-intro">Enter your details and check your proximity to the lecture venue before submitting.</p><div className="student-session"><span>SESSION CODE</span><strong>{valid?token.slice(-8).toUpperCase():"INVALID QR"}</strong><span className="status-tag scheduled">Live proximity signal</span></div>{status==="success"?<div className="checkin-success"><span><Check size={22}/></span><h2>Attendance recorded</h2><p>{message}</p><small>{name} · {matric}</small></div>:<form onSubmit={submit} className="student-form"><label>Full name<input required minLength={2} maxLength={120} value={name} onChange={e=>setName(e.target.value)} placeholder="Enter your full name"/></label><label>Matric number<input required minLength={3} maxLength={40} value={matric} onChange={e=>setMatric(e.target.value)} placeholder="e.g. 2021/CSC/014"/></label><div className="signal-card" aria-live="polite"><div className={barClass}>{[1,2,3,4].map(n=><i key={n} className={n<=info.level?"on":""}/>)}</div><div className="signal-copy"><strong>{info.title}</strong><small>{info.detail}</small><small className="signal-gps">{gps}</small></div></div><div className="student-location-note"><MapPin size={17}/><span><strong>Temporary location check</strong><small>Location updates run only while this page is open and stop after submission or when you leave. Exact location and distance are never shown.</small></span></div>{status==="error"&&<p className="student-error" role="alert">{message}</p>}<button className="primary-button student-submit" disabled={status==="locating"||!valid}>{status==="locating"?"Finding your best location...":"Submit attendance"} <ArrowUpRight size={16}/></button></form>}<p className="student-footnote"><ShieldCheck size={14}/> The live signal is an estimate. The server independently verifies your location when you submit.</p></section><footer className="student-footer">© 2026 ClassAttendance · Built for better classrooms</footer></main>;
 }
-
