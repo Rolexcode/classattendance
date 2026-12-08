@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.admin-review]
 verify_jwt = true
+
+[functions.proximity-check]
+verify_jwt = false

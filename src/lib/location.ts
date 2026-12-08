@@ -1,11 +1,13 @@
 export type BestLocationOptions = {
   durationMs?: number;
   targetAccuracyM?: number;
+  onProgress?: (position: GeolocationPosition) => void;
 };
 
 export function getBestLocation({
   durationMs = 18000,
   targetAccuracyM = 25,
+  onProgress,
 }: BestLocationOptions = {}): Promise<GeolocationPosition> {
   if (!navigator.geolocation) {
     return Promise.reject(new Error("Location services aren't available in this browser."));
@@ -30,6 +32,7 @@ export function getBestLocation({
     watchId = navigator.geolocation.watchPosition(
       (position) => {
         if (!best || position.coords.accuracy < best.coords.accuracy) best = position;
+        onProgress?.(best);
         if (position.coords.accuracy <= targetAccuracyM) finish();
       },
       (error) => {

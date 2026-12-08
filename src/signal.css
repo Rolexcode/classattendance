@@ -1,0 +1,62 @@
+/* Live "how close am I" meter on the student check-in screen. */
+.signal-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #e3e8ef;
+  border-radius: 16px;
+  background: #f8fafc;
+}
+
+.signal-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 36px;
+  flex: none;
+}
+
+.signal-bars i {
+  display: block;
+  width: 8px;
+  border-radius: 3px;
+  background: #d5dbe5;
+  transition: background 0.3s ease;
+}
+
+.signal-bars i:nth-child(1) { height: 11px; }
+.signal-bars i:nth-child(2) { height: 20px; }
+.signal-bars i:nth-child(3) { height: 28px; }
+.signal-bars i:nth-child(4) { height: 36px; }
+
+.signal-bars.level-good i.on { background: #12a05c; }
+.signal-bars.level-ok i.on { background: #e8a317; }
+.signal-bars.level-bad i.on { background: #d92d20; }
+
+.signal-bars.searching i {
+  background: #aebbd0;
+  animation: signal-pulse 1.1s ease-in-out infinite;
+}
+.signal-bars.searching i:nth-child(2) { animation-delay: 0.15s; }
+.signal-bars.searching i:nth-child(3) { animation-delay: 0.3s; }
+.signal-bars.searching i:nth-child(4) { animation-delay: 0.45s; }
+
+@keyframes signal-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+.signal-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.signal-copy strong { font-size: 15px; color: #172033; }
+.signal-copy small { font-size: 12px; line-height: 1.45; color: #5b6778; }
+.signal-copy .signal-gps { color: #7b8798; }
+
+.signal-start { margin: -6px 0 16px; width: 100%; justify-content: center; }
