@@ -8,7 +8,6 @@ export default function StudentCheckIn() {
   const [matric, setMatric] = useState("");
   const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
-  const [distanceMetres, setDistanceMetres] = useState<number | null>(null);
   const submitting = useRef(false);
   const fallbackDeviceKey = useRef("");
   const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
@@ -69,7 +68,6 @@ export default function StudentCheckIn() {
         accuracyM: position.coords.accuracy,
         deviceKey,
       });
-      setDistanceMetres(result.attendance.distanceMetres);
       setStatus("success");
       setMessage("Your attendance has been recorded successfully.");
     } catch (error) {
@@ -116,7 +114,6 @@ export default function StudentCheckIn() {
             <h2>Attendance recorded</h2>
             <p>{message}</p>
             <small>{name} · {matric}</small>
-            {distanceMetres !== null && <small>Verified distance: {Math.round(distanceMetres)}m from lecturer</small>}
           </div>
         ) : (
           <form onSubmit={submit} className="student-form">
