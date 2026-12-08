@@ -16,6 +16,7 @@ import {
   activateAttendanceSession,
   closeAttendanceSession,
   createAttendanceSession,
+  expireStaleSessions,
   getAttendanceCounts,
   listLecturerSessions,
   listRecentAttendance,
@@ -84,7 +85,11 @@ function mapSession(row: AttendanceSessionRow): AttendanceSession {
     courseId: row.course_id,
     date: start.toLocaleDateString(),
     time: start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
-    status: row.status === "active" ? "Active" : row.status === "scheduled" ? "Scheduled" : row.status === "expired" ? "Expired" : "Completed",
+    status: row.status === "active"
+      ? (new Date(row.scheduled_end).getTime() <= Date.now() ? "Completed" : "Active")
+      : row.status === "scheduled"
+        ? (new Date(row.scheduled_end).getTime() <= Date.now() ? "Expired" : "Scheduled")
+        : row.status === "expired" ? "Expired" : "Completed",
     present: 0,
     radius: row.allowed_radius_m,
     scheduledStart: row.scheduled_start,
@@ -98,6 +103,19 @@ function localDateValue(date = new Date()): string {
 
 function localTimeValue(date = new Date()): string {
   return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+// The QR token is kept on this device so the lecturer can show it again after
+// closing the tab. It is removed as soon as the session has ended.
+const qrStorageKey = (sessionId: string) => `classattendance:qr:${sessionId}`;
+function readQr(sessionId: string): string | null {
+  try { return localStorage.getItem(qrStorageKey(sessionId)); } catch { return null; }
+}
+function saveQr(sessionId: string, token: string) {
+  try { localStorage.setItem(qrStorageKey(sessionId), token); } catch { /* storage unavailable */ }
+}
+function forgetQr(sessionId: string) {
+  try { localStorage.removeItem(qrStorageKey(sessionId)); } catch { /* storage unavailable */ }
 }
 
 function App() {
@@ -197,6 +215,7 @@ function App() {
 
   const totalStudents = courses.reduce((sum, course) => sum + course.students, 0);
   const currentSession = sessions.find((session) => session.status === "Active");
+  const qrSessionLive = selectedSession ? (selectedSession.status === "Scheduled" || selectedSession.status === "Active") : false;
   const filteredCourses = useMemo(
     () => courses.filter((course) => `${course.code} ${course.title}`.toLowerCase().includes(search.toLowerCase())),
     [courses, search],
@@ -207,7 +226,7 @@ function App() {
     let cancelled = false;
     setDataLoading(true);
     setWorkspaceError("");
-    Promise.all([listLecturerCourses(), listLecturerSessions(), getAttendanceCounts(), listRecentAttendance(10)])
+    Promise.all([listLecturerCourses(), expireStaleSessions().then(() => listLecturerSessions()), getAttendanceCounts(), listRecentAttendance(10)])
       .then(([courseRows, sessionRows, counts, recent]) => {
         if (cancelled) return;
         const mappedCourses = courseRows.map(mapCourse);
@@ -216,6 +235,9 @@ function App() {
           ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
           : mappedCourses[0] ?? null);
         setSessions(sessionRows.map((row) => ({ ...mapSession(row), present: counts.get(row.id) ?? 0 })));
+        for (const row of sessionRows) {
+          if (row.status === "closed" || row.status === "expired" || new Date(row.scheduled_end).getTime() <= Date.now()) forgetQr(row.id);
+        }
         setTotalCheckIns(Array.from(counts.values()).reduce((sum, value) => sum + value, 0));
         setAttendanceRecords(recent);
       })
@@ -299,7 +321,7 @@ function App() {
         allowedRadiusM: Number(sessionRadius === "custom" ? customSessionRadius : sessionRadius),
       });
       const session = { ...mapSession(result.session), qrToken: result.token };
-      sessionStorage.setItem(`classattendance:qr:${session.id}`, result.token);
+      saveQr(session.id, result.token);
       setSessions((items) => [session, ...items]);
       setShowSessionModal(false);
       setActiveNav("Attendance");
@@ -327,7 +349,7 @@ function App() {
     setSelectedSession(session);
     setQrToken(null);
     setShowQrModal(true);
-    const token = session.qrToken ?? sessionStorage.getItem(`classattendance:qr:${session.id}`);
+    const token = session.qrToken ?? readQr(session.id);
     if (token) setQrToken(token);
   }
 
@@ -337,7 +359,7 @@ function App() {
     if (!confirmed) return;
     try {
       const result = await rotateAttendanceQr(selectedSession.id);
-      sessionStorage.setItem(`classattendance:qr:${selectedSession.id}`, result.token);
+      saveQr(selectedSession.id, result.token);
       const updated = { ...selectedSession, qrToken: result.token };
       setSelectedSession(updated);
       setSessions((items) => items.map((item) => item.id === updated.id ? updated : item));
@@ -424,6 +446,7 @@ function App() {
     if (!selectedSession) return;
     try {
       await closeAttendanceSession(selectedSession.id);
+      forgetQr(selectedSession.id);
       const updated = { ...selectedSession, status: "Completed" as const };
       setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
       setSelectedSession(updated);
@@ -644,18 +667,22 @@ function App() {
             <button className="icon-button" onClick={() => setShowQrModal(false)}><X size={19} /></button>
           </div>
           <div className="qr-preview">
-            {qrToken ? <QRCodeSVG value={`${window.location.origin}/check-in/${qrToken}`} size={190} level="H" includeMargin /> : <p className="qr-unavailable">This QR was created on another device. Use the original printed or shared QR. Opening this session here will not replace it.</p>}
-            <strong>Scan to check in</strong><small>Students can check in only after you activate this session at the venue.</small>
+            {!qrSessionLive
+              ? <p className="qr-unavailable">This session has ended, so attendance is closed. Use View list on the Attendance page to see who checked in.</p>
+              : qrToken
+                ? <><QRCodeSVG value={`${window.location.origin}/check-in/${qrToken}`} size={190} level="H" includeMargin /><strong>Scan to check in</strong><small>Students can check in only after you activate this session at the venue.</small></>
+                : <p className="qr-unavailable">The QR code is not saved on this device. Tap Generate replacement QR to show it again. The old QR will stop working.</p>}
           </div>
-          {qrToken && <div className="session-share-link"><span>Secure student check-in link ready</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/check-in/${qrToken}`); notify("Secure check-in link copied"); }}><Copy size={16} /></button></div>}
+          {qrSessionLive && qrToken && <div className="session-share-link"><span>Secure student check-in link ready</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/check-in/${qrToken}`); notify("Secure check-in link copied"); }}><Copy size={16} /></button></div>}
           <div className="qr-actions">
-            <button className="outline-button" disabled={!qrToken} onClick={() => window.print()}><Download size={16} /> Print QR</button>
-            <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>
-            <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>
-            {!qrToken && (selectedSession.status === "Scheduled" || selectedSession.status === "Active") && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
+            {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => window.print()}><Download size={16} /> Print QR</button>}
+            {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>}
+            {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>}
+            {!qrToken && qrSessionLive && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
             {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate location"}</button>}
             {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
             {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
+            {selectedSession.status === "Expired" && <span className="status-tag completed">Session expired</span>}
           </div>
           <p className="field-hint qr-note"><ShieldCheck size={14} /> QR codes stay the same when you reopen a session. A replacement QR invalidates the previous printed or shared code. Location is captured only when you activate at the venue.</p>
         </div>
