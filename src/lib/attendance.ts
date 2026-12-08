@@ -191,3 +191,11 @@ export async function listRecentAttendance(limit: number): Promise<AttendanceRec
   if (error) throw error;
   return (data ?? []) as AttendanceRecordRow[];
 }
+
+// Closes this lecturer's sessions whose time has run out. An active session
+// whose time is up becomes closed; one that was never activated becomes expired.
+// A failure here must never stop the dashboard from loading.
+export async function expireStaleSessions(): Promise<void> {
+  const { error } = await supabase.rpc("expire_stale_sessions");
+  if (error) console.warn("Could not close timed-out sessions:", error.message);
+}

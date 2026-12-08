@@ -84,28 +84,8 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "The lecturer's activation location is missing. Contact your lecturer.", code: "SESSION_LOCATION_MISSING" }, 409);
     }
 
-    const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
-    if (accuracyM > maxAccuracy) {
-      return jsonResponse({
-        error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Keep location enabled and retry. Indoor GPS may take longer to settle.`,
-        code: "LOCATION_ACCURACY_TOO_LOW",
-      }, 400);
-    }
-
-    const distanceM = distanceInMetres(
-      session.lecturer_latitude,
-      session.lecturer_longitude,
-      latitude,
-      longitude,
-    );
-
-    if (distanceM > session.allowed_radius_m) {
-      return jsonResponse({
-        error: `You're approximately ${Math.round(distanceM)}m from the lecturer's activation point. The permitted distance is ${session.allowed_radius_m}m.`,
-        code: "OUTSIDE_ATTENDANCE_RADIUS",
-      }, 403);
-    }
-
+    // Rate limit first, so repeated location guesses are counted and cannot be
+    // used to work out where the lecturer is.
     const forwardedFor = request.headers.get("x-forwarded-for") ?? "";
     const ip = forwardedFor.split(",")[0].trim() ||
       request.headers.get("cf-connecting-ip") ||
@@ -126,6 +106,28 @@ Deno.serve(async (request) => {
     }
     if (withinLimit !== true) {
       return jsonResponse({ error: "Too many check-in attempts from this device or network. Wait a few minutes and try again.", code: "RATE_LIMITED" }, 429);
+    }
+
+    const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
+    if (accuracyM > maxAccuracy) {
+      return jsonResponse({
+        error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Keep location enabled and retry. Indoor GPS may take longer to settle.`,
+        code: "LOCATION_ACCURACY_TOO_LOW",
+      }, 400);
+    }
+
+    const distanceM = distanceInMetres(
+      session.lecturer_latitude,
+      session.lecturer_longitude,
+      latitude,
+      longitude,
+    );
+
+    if (distanceM > session.allowed_radius_m) {
+      return jsonResponse({
+        error: "You appear to be outside the attendance area for this session. Move closer to the lecture venue and try again.",
+        code: "OUTSIDE_ATTENDANCE_RADIUS",
+      }, 403);
     }
 
     const { data: result, error: insertError } = await admin.rpc("record_student_check_in", {
@@ -149,7 +151,8 @@ Deno.serve(async (request) => {
         result.code === "SESSION_NOT_OPEN" ||
         result.code === "SESSION_EXPIRED" ||
         result.code === "MATRIC_ALREADY_CHECKED_IN" ||
-        result.code === "DEVICE_ALREADY_CHECKED_IN" ? 409 : 500;
+        result.code === "DEVICE_ALREADY_CHECKED_IN" ||
+        result.code === "DUPLICATE_CHECK_IN" ? 409 : 500;
       return jsonResponse({ error: result.error, code: result.code }, status);
     }
 
