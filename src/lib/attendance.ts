@@ -115,20 +115,78 @@ export type AttendanceRecordRow = {
   distance_from_lecturer_m: number;
 };
 
-export async function listLecturerAttendanceRecords(): Promise<AttendanceRecordRow[]> {
-  const { data: sessions, error: sessionsError } = await supabase
-    .from("attendance_sessions")
-    .select("id");
+export type AttendanceListRow = {
+  id: string;
+  student_name: string;
+  matric_number: string;
+  submitted_at: string;
+  verification_status: "accepted" | "flagged";
+};
 
-  if (sessionsError) throw sessionsError;
-  const sessionIds = (sessions ?? []).map((session) => session.id as string);
-  if (sessionIds.length === 0) return [];
+const LIST_COLUMNS = "id, student_name, matric_number, submitted_at, verification_status";
 
+// Check-ins for one session, one page at a time. Row Level Security limits this
+// to the signed-in lecturer's own sessions.
+export async function listSessionAttendance(
+  sessionId: string,
+  options: { page: number; pageSize: number; search: string },
+): Promise<{ rows: AttendanceListRow[]; total: number }> {
+  const from = options.page * options.pageSize;
+  let query = supabase
+    .from("attendance_records")
+    .select(LIST_COLUMNS, { count: "exact" })
+    .eq("session_id", sessionId)
+    .order("submitted_at", { ascending: true })
+    .order("id", { ascending: true })
+    .range(from, from + options.pageSize - 1);
+
+  // Characters that have a meaning inside a PostgREST filter are removed.
+  const term = options.search.replace(/[,()%*\\]/g, " ").trim();
+  if (term) query = query.or(`student_name.ilike.%${term}%,matric_number.ilike.%${term}%`);
+
+  const { data, error, count } = await query;
+  if (error) throw error;
+  return { rows: (data ?? []) as AttendanceListRow[], total: count ?? 0 };
+}
+
+// Every check-in for one session, fetched in pages so the 1,000-row API limit
+// can never silently cut a large class short.
+export async function fetchAllSessionAttendance(sessionId: string): Promise<AttendanceListRow[]> {
+  const pageSize = 1000;
+  const all: AttendanceListRow[] = [];
+  for (let page = 0; page < 100; page += 1) {
+    const { data, error } = await supabase
+      .from("attendance_records")
+      .select(LIST_COLUMNS)
+      .eq("session_id", sessionId)
+      .order("submitted_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(page * pageSize, page * pageSize + pageSize - 1);
+    if (error) throw error;
+    const rows = (data ?? []) as AttendanceListRow[];
+    all.push(...rows);
+    if (rows.length < pageSize) break;
+  }
+  return all;
+}
+
+// Number of check-ins per session, counted by the database.
+export async function getAttendanceCounts(): Promise<Map<string, number>> {
+  const { data, error } = await supabase.rpc("lecturer_attendance_counts");
+  if (error) throw error;
+  const counts = new Map<string, number>();
+  for (const row of (data ?? []) as { session_id: string; present_count: number | string }[]) {
+    counts.set(row.session_id, Number(row.present_count));
+  }
+  return counts;
+}
+
+export async function listRecentAttendance(limit: number): Promise<AttendanceRecordRow[]> {
   const { data, error } = await supabase
     .from("attendance_records")
     .select("id, session_id, student_name, matric_number, submitted_at, verification_status, distance_from_lecturer_m")
-    .in("session_id", sessionIds)
-    .order("submitted_at", { ascending: false });
+    .order("submitted_at", { ascending: false })
+    .limit(limit);
 
   if (error) throw error;
   return (data ?? []) as AttendanceRecordRow[];
