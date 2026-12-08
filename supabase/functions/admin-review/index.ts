@@ -49,7 +49,12 @@ Deno.serve(async (request) => {
         console.error("Admin lecturer list failed:", error);
         return reply({ error: "Lecturer applications could not be loaded. Please retry." }, 500);
       }
-      return reply({ applications: data ?? [] });
+      const applications = await Promise.all((data ?? []).map(async (profile) => {
+        const { data: authUser, error: userError } = await db.auth.admin.getUserById(profile.id);
+        if (userError) console.error("Admin lecturer email lookup failed", { lecturerId: profile.id, message: userError.message });
+        return { ...profile, email: authUser?.user?.email ?? null };
+      }));
+      return reply({ applications });
     }
 
     if (payload.action === "review") {
