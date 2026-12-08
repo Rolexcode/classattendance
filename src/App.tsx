@@ -4,6 +4,7 @@ const Auth = lazy(() => import("./components/Auth"));
 const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const NotificationsPage = lazy(() => import("./components/NotificationsPage"));
 const AdminPage = lazy(() => import("./components/AdminPage"));
+const SessionAttendanceList = lazy(() => import("./components/SessionAttendanceList"));
 
 function DeferredScreen({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<main className="student-checkin"><p>Loading…</p></main>}>{children}</Suspense>;
@@ -15,8 +16,9 @@ import {
   activateAttendanceSession,
   closeAttendanceSession,
   createAttendanceSession,
-  listLecturerAttendanceRecords,
+  getAttendanceCounts,
   listLecturerSessions,
+  listRecentAttendance,
   rotateAttendanceQr,
   type AttendanceRecordRow,
   type AttendanceSessionRow,
@@ -166,6 +168,8 @@ function App() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [sessions, setSessions] = useState<AttendanceSession[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecordRow[]>([]);
+  const [totalCheckIns, setTotalCheckIns] = useState(0);
+  const [listSession, setListSession] = useState<AttendanceSession | null>(null);
   const [showCourseModal, setShowCourseModal] = useState(false);
   const [showSessionModal, setShowSessionModal] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
@@ -203,18 +207,17 @@ function App() {
     let cancelled = false;
     setDataLoading(true);
     setWorkspaceError("");
-    Promise.all([listLecturerCourses(), listLecturerSessions(), listLecturerAttendanceRecords()])
-      .then(([courseRows, sessionRows, records]) => {
+    Promise.all([listLecturerCourses(), listLecturerSessions(), getAttendanceCounts(), listRecentAttendance(10)])
+      .then(([courseRows, sessionRows, counts, recent]) => {
         if (cancelled) return;
         const mappedCourses = courseRows.map(mapCourse);
         setCourses(mappedCourses);
         setSelectedCourse((current) => current
           ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
           : mappedCourses[0] ?? null);
-        const counts = new Map<string, number>();
-        for (const record of records) counts.set(record.session_id, (counts.get(record.session_id) ?? 0) + 1);
         setSessions(sessionRows.map((row) => ({ ...mapSession(row), present: counts.get(row.id) ?? 0 })));
-        setAttendanceRecords(records);
+        setTotalCheckIns(Array.from(counts.values()).reduce((sum, value) => sum + value, 0));
+        setAttendanceRecords(recent);
       })
       .catch((error) => {
         if (!cancelled) setWorkspaceError(error instanceof Error ? error.message : "Could not load your workspace.");
@@ -430,28 +433,6 @@ function App() {
     }
   }
 
-  function exportCsv() {
-    const rows = [
-      ["Student name", "Matric number", "Time submitted", "Verification", "Distance from lecturer (m)"],
-      ...attendanceRecords.map((record) => [
-        record.student_name,
-        record.matric_number,
-        new Date(record.submitted_at).toLocaleString(),
-        record.verification_status,
-        String(record.distance_from_lecturer_m),
-      ]),
-    ];
-    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `classattendance-${localDateValue()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
-    notify(`Exported ${attendanceRecords.length} attendance record(s)`);
-  }
-
   const navItems = [
     { label: "Overview", icon: LayoutDashboard },
     { label: "Courses", icon: BookOpen },
@@ -584,7 +565,7 @@ function App() {
                 <StatCard label="Total courses" value={String(courses.length).padStart(2, "0")} note="Across your workspace" icon={<BookOpen size={18} />} tone="blue" />
                 <StatCard label="Expected students" value={totalStudents.toLocaleString()} note="Based on course estimates" icon={<Users size={18} />} tone="violet" />
                 <StatCard label="Attendance sessions" value={String(sessions.length)} note="Across your courses" icon={<CalendarDays size={18} />} tone="orange" />
-                <StatCard label="Attendance records" value={String(attendanceRecords.length)} note="Recorded check-ins" icon={<Activity size={18} />} tone="green" />
+                <StatCard label="Attendance records" value={String(totalCheckIns)} note="Recorded check-ins" icon={<Activity size={18} />} tone="green" />
               </section>
               <section className="dashboard-grid">
                 <div className="panel active-panel">
@@ -603,7 +584,7 @@ function App() {
                   <div className="panel-heading"><div><div className="section-kicker">QUICK ACTIONS</div><h2>Make something happen</h2></div></div>
                   <button className="quick-action" onClick={() => setShowCourseModal(true)}><span className="quick-icon violet"><Plus size={18} /></span><span><strong>Add a course</strong><small>Set up a new course for attendance</small></span><ChevronRight size={17} /></button>
                   <button className="quick-action" onClick={() => setShowSessionModal(true)}><span className="quick-icon blue"><QrCode size={18} /></span><span><strong>Prepare a QR code</strong><small>Create and print before class</small></span><ChevronRight size={17} /></button>
-                  <button className="quick-action" onClick={exportCsv}><span className="quick-icon green"><FileSpreadsheet size={18} /></span><span><strong>Export attendance</strong><small>Download a CSV attendance sheet</small></span><ChevronRight size={17} /></button>
+                  <button className="quick-action" onClick={() => setActiveNav("Attendance")}><span className="quick-icon green"><FileSpreadsheet size={18} /></span><span><strong>View attendance lists</strong><small>See who checked in and download the list</small></span><ChevronRight size={17} /></button>
                   <div className="tip-box"><ShieldCheck size={17} /><span><strong>One session, one location.</strong> Activate attendance when you arrive at the classroom.</span></div>
                 </div>
               </section>
@@ -631,14 +612,26 @@ function App() {
           {activeNav === "Attendance" && (
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
-              <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(attendanceRecords.length)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Check-ins per session" value={sessions.length ? (attendanceRecords.length / sessions.length).toFixed(1) : "0"} note="Recorded check-ins per session" icon={<Activity size={18} />} tone="violet" /></section>
-              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div><button className="outline-button" onClick={exportCsv}><Download size={15} /> Export CSV</button></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="row-more" onClick={() => void openSessionQr(session)}><ArrowUpRight size={17} /></button></td></tr>; })}</tbody></table></div></section>
+              <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(totalCheckIns)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Check-ins per session" value={sessions.length ? (totalCheckIns / sessions.length).toFixed(1) : "0"} note="Recorded check-ins per session" icon={<Activity size={18} />} tone="violet" /></section>
+              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="text-button" onClick={() => setListSession(session)}>View list</button><button className="text-button" onClick={() => void openSessionQr(session)}>QR</button></td></tr>; })}</tbody></table></div></section>
               <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Server-verified check-ins</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{attendanceRecords.slice(0, 10).map((record) => <tr key={record.id}><td><strong>{record.student_name}</strong></td><td>{record.matric_number}</td><td>{new Date(record.submitted_at).toLocaleString()}</td><td><span className="verified-label"><Check size={14} /> {record.verification_status}</span></td></tr>)}</tbody></table></div></section>
             </>
           )}
           <footer className="page-footer"><span>© 2026 ClassAttendance</span><span>Built for better classrooms <span className="footer-heart">✦</span></span></footer>
         </div>
       </main>
+
+      {listSession && <Suspense fallback={null}><SessionAttendanceList
+        sessionId={listSession.id}
+        courseCode={courses.find((c) => c.id === listSession.courseId)?.code ?? "Course"}
+        courseTitle={courses.find((c) => c.id === listSession.courseId)?.title ?? ""}
+        dateLabel={listSession.date}
+        timeLabel={listSession.time}
+        status={listSession.status}
+        expectedStudents={courses.find((c) => c.id === listSession.courseId)?.students ?? 0}
+        onClose={() => { setListSession(null); setRefreshKey((value) => value + 1); }}
+        notify={notify}
+      /></Suspense>}
 
       {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => { setCourseCode(e.target.value); setCourseFormError(""); }} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div>{courseFormError && <p role="alert" style={{ color: "#b42318", fontSize: 13, margin: "4px 0 0" }}>{courseFormError}</p>}<label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
 
