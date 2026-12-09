@@ -18,7 +18,7 @@ function gpsStrength(accuracyM: number | null): string {
 export default function StudentCheckIn() {
   const [name, setName] = useState("");
   const [matric, setMatric] = useState("");
-  const [status, setStatus] = useState<"idle" | "locating" | "success" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "locating" | "success" | "already" | "error">("idle");
   const [message, setMessage] = useState("");
   const [signalOn, setSignalOn] = useState(false);
   const [proximity, setProximity] = useState<ProximityResult | null>(null);
@@ -27,7 +27,7 @@ export default function StudentCheckIn() {
   const submitting = useRef(false);
   const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
   const validToken = /^[a-f0-9]{64}$/i.test(token);
-  const live = useLiveLocation(signalOn && status !== "success");
+  const live = useLiveLocation(signalOn && status !== "success" && status !== "already");
 
   // Returning visitors who already allowed location see their signal straight away.
   useEffect(() => {
@@ -44,7 +44,7 @@ export default function StudentCheckIn() {
 
   // While the signal is on, ask the server how close the latest reading is.
   useEffect(() => {
-    if (!signalOn || !live.hasFix || !validToken || status === "success") return;
+    if (!signalOn || !live.hasFix || !validToken || status === "success" || status === "already") return;
     let stopped = false;
     const run = async () => {
       const fix = live.latestRef.current;
@@ -112,7 +112,7 @@ export default function StudentCheckIn() {
       const position = (signalOn ? live.bestRecent() : null)
         ?? await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
 
-      await submitStudentCheckIn({
+      const result = await submitStudentCheckIn({
         token,
         name: name.trim().replace(/\s+/g, " "),
         matric: matric.trim().toUpperCase().replace(/\s+/g, ""),
@@ -121,8 +121,14 @@ export default function StudentCheckIn() {
         accuracyM: position.coords.accuracy,
         deviceKey: getDeviceKey(),
       });
-      setStatus("success");
-      setMessage("Your attendance has been recorded successfully.");
+      if (result.alreadyCheckedIn) {
+        const when = new Date(result.attendance.submittedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        setStatus("already");
+        setMessage(`You already checked in for this session at ${when}. You don't need to do it again.`);
+      } else {
+        setStatus("success");
+        setMessage("Your attendance has been recorded successfully.");
+      }
     } catch (error) {
       const geoCode = typeof error === "object" && error !== null && "code" in error
         ? Number((error as { code: unknown }).code)
@@ -192,10 +198,10 @@ export default function StudentCheckIn() {
           <span>SESSION CODE</span>
           <strong>{validToken ? token.slice(-8).toUpperCase() : "INVALID QR"}</strong>
         </div>
-        {status === "success" ? (
+        {status === "success" || status === "already" ? (
           <div className="checkin-success">
             <span><Check size={22} /></span>
-            <h2>Attendance recorded</h2>
+            <h2>{status === "already" ? "Already checked in" : "Attendance recorded"}</h2>
             <p>{message}</p>
             <small><strong>{name.trim()}</strong></small>
             <small>{matric.trim().toUpperCase()}</small>

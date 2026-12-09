@@ -166,16 +166,21 @@ Deno.serve(async (request) => {
     }
 
     const record = result.attendance;
+    // The same browser re-sending the same matric number is not a new check-in.
+    // Report the original one so the student sees "already checked in" instead
+    // of a fresh success message.
+    const alreadyCheckedIn = result.duplicate === true;
 
     return respond({
       success: true,
+      alreadyCheckedIn,
       attendance: {
         id: record.id,
         submittedAt: record.submitted_at,
         verificationStatus: record.verification_status,
         distanceMetres: record.distance_from_lecturer_m,
       },
-    }, 201);
+    }, alreadyCheckedIn ? 200 : 201);
   } catch (error) {
     console.error("student-check-in failed", error);
     return respond({ error: "An unexpected server error occurred." }, 500);
