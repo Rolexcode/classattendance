@@ -49,12 +49,20 @@ Deno.serve(async (request) => {
         console.error("Admin lecturer list failed:", error);
         return reply({ error: "Lecturer applications could not be loaded. Please retry." }, 500);
       }
-      const applications = await Promise.all((data ?? []).map(async (profile) => {
-        const { data: authUser, error: userError } = await db.auth.admin.getUserById(profile.id);
-        if (userError) console.error("Admin lecturer email lookup failed", { lecturerId: profile.id, message: userError.message });
-        return { ...profile, email: authUser?.user?.email ?? null };
-      }));
-      return reply({ applications });
+      // Email addresses live in the auth system, so look them up once and attach them.
+      const emails = new Map<string, string>();
+      for (let page = 1; page <= 5; page += 1) {
+        const { data: usersPage, error: usersError } = await db.auth.admin.listUsers({ page, perPage: 1000 });
+        if (usersError) {
+          console.error("Admin email lookup failed:", usersError);
+          break;
+        }
+        for (const user of usersPage.users) if (user.email) emails.set(user.id, user.email);
+        if (usersPage.users.length < 1000) break;
+      }
+      return reply({
+        applications: (data ?? []).map((application) => ({ ...application, email: emails.get(application.id) ?? null })),
+      });
     }
 
     if (payload.action === "review") {
