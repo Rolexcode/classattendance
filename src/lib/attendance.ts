@@ -200,5 +200,24 @@ export async function expireStaleSessions(): Promise<void> {
   if (error) console.warn("Could not close timed-out sessions:", error.message);
 }
 
-export type ProximitySignal = "searching" | "far" | "approaching" | "within_range" | "uncertain" | "unavailable";
-export async function checkProximity(input:{token:string;latitude:number;longitude:number;accuracyM:number;deviceKey:string}):Promise<{state:ProximitySignal}>{return invoke("proximity-check",input as unknown as Record<string,unknown>);}
+export type ProximityResult = {
+  state: "measured" | "weak_gps" | "waiting" | "ended" | "invalid";
+  bars: number;
+  canSubmit: boolean;
+  label: string;
+  message: string;
+  accuracyM?: number;
+  maxAccuracyM?: number;
+};
+
+// Asks the server how close this reading is to the lecturer. The answer is a
+// signal level only; the exact distance and the lecturer's position stay private.
+export async function checkProximity(input: {
+  token: string;
+  latitude: number;
+  longitude: number;
+  accuracyM: number;
+  deviceKey: string;
+}): Promise<ProximityResult> {
+  return invoke("proximity-check", input as unknown as Record<string, unknown>);
+}
