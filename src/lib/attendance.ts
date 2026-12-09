@@ -95,6 +95,7 @@ export async function submitStudentCheckIn(
   input: StudentCheckInInput,
 ): Promise<{
   success: true;
+  alreadyCheckedIn?: boolean;
   attendance: {
     id: string;
     submittedAt: string;
