@@ -33,6 +33,16 @@ import {
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
+type VisibleDiagnostic = {
+  operation: string;
+  message: string;
+  code?: string;
+  details?: string;
+  hint?: string;
+  online: boolean;
+  timestamp: string;
+};
+
 type Course = {
   id: string;
   code: string;
@@ -196,7 +206,9 @@ function App() {
   const [sessionDuration, setSessionDuration] = useState("120");
   const [search, setSearch] = useState("");
   const [toast, setToast] = useState("");
+  const [diagnostic, setDiagnostic] = useState<VisibleDiagnostic | null>(null);
   const [activating, setActivating] = useState(false);
+  const [activationAccuracy, setActivationAccuracy] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
@@ -280,8 +292,14 @@ function App() {
         return;
       }
       const message = typeof value.message === "string" ? value.message : error instanceof Error ? error.message : "The request failed without a readable error message.";
-      console.error("Course creation failed:", error);
-      notify("Course creation failed. Please try again.");
+      setDiagnostic({
+        operation: "Create course", message,
+        code: typeof value.code === "string" ? value.code : undefined,
+        details: typeof value.details === "string" ? value.details : undefined,
+        hint: typeof value.hint === "string" ? value.hint : undefined,
+        online: navigator.onLine, timestamp: new Date().toISOString(),
+      });
+      notify("Course creation failed. See the error report below.");
     } finally {
       setSaving(false);
     }
@@ -314,8 +332,15 @@ function App() {
       notify("Session created. Share the QR, then tap Activate location when you reach the venue.");
     } catch (error) {
       const value = error && typeof error === "object" ? error as Record<string, unknown> : {};
-      console.error("Session creation failed:", error);
-      notify("Session creation failed. Please try again.");
+      setDiagnostic({
+        operation: "Create attendance session",
+        message: typeof value.message === "string" ? value.message : error instanceof Error ? error.message : "The request failed without a readable error message.",
+        code: typeof value.code === "string" ? value.code : undefined,
+        details: typeof value.details === "string" ? value.details : undefined,
+        hint: typeof value.hint === "string" ? value.hint : undefined,
+        online: navigator.onLine, timestamp: new Date().toISOString(),
+      });
+      notify("Session creation failed. See the error report below.");
     } finally {
       setSaving(false);
     }
@@ -395,7 +420,11 @@ function App() {
     setActivating(true);
     try {
       if (!navigator.geolocation) throw new Error("Location is not supported by this browser.");
-      const position = await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
+      const position = await getBestLocation({
+        durationMs: 20000,
+        targetAccuracyM: 25,
+        onProgress: (fix) => setActivationAccuracy(Math.round(fix.coords.accuracy)),
+      });
       await activateAttendanceSession(selectedSession.id, {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
@@ -415,6 +444,7 @@ function App() {
       notify(message);
     } finally {
       setActivating(false);
+      setActivationAccuracy(null);
     }
   }
 
@@ -655,7 +685,7 @@ function App() {
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>}
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>}
             {!qrToken && qrSessionLive && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
-            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate location"}</button>}
+            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? (activationAccuracy !== null ? `Getting location... ±${activationAccuracy}m` : "Getting location...") : "Activate location"}</button>}
             {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
             {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
             {selectedSession.status === "Expired" && <span className="status-tag completed">Session expired</span>}
@@ -663,6 +693,23 @@ function App() {
           <p className="field-hint qr-note"><ShieldCheck size={14} /> QR codes stay the same when you reopen a session. A replacement QR invalidates the previous printed or shared code. Location is captured only when you activate at the venue.</p>
         </div>
       </div>}
+      {diagnostic && <section role="alert" aria-live="assertive" style={{ position: "fixed", zIndex: 10000, left: "max(12px, env(safe-area-inset-left))", right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))", maxHeight: "72dvh", overflowY: "auto", background: "#fff", color: "#172033", border: "1px solid #f0b7b7", borderTop: "4px solid #c93636", borderRadius: 16, padding: 16, boxShadow: "0 16px 50px rgba(15,23,42,.24)", fontFamily: "inherit" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <div><strong style={{ fontSize: 16 }}>We couldn't complete that request</strong><div style={{ color: "#64748b", fontSize: 12, marginTop: 3 }}>{diagnostic.operation} · {new Date(diagnostic.timestamp).toLocaleString()}</div></div>
+          <button type="button" aria-label="Close error report" onClick={() => setDiagnostic(null)} style={{ border: 0, background: "#f1f5f9", borderRadius: 9, padding: "8px 11px", fontSize: 18 }}>×</button>
+        </div>
+        <div style={{ marginTop: 12, padding: 12, background: "#fff5f5", borderRadius: 10, overflowWrap: "anywhere", fontSize: 14, lineHeight: 1.5 }}>
+          <strong>Error</strong><div>{diagnostic.message}</div>
+          {diagnostic.code && <div style={{ marginTop: 6 }}><strong>Code:</strong> {diagnostic.code}</div>}
+        </div>
+        <div style={{ color: "#475569", fontSize: 12, margin: "10px 0 12px" }}>Phone internet: {diagnostic.online ? "Connected" : "Offline"}. This does not prove Supabase is reachable.</div>
+        <button type="button" className="primary-button" style={{ width: "100%", justifyContent: "center" }} onClick={() => {
+          const report = ["ClassAttendance error details", "Operation: " + diagnostic.operation, "Time: " + diagnostic.timestamp, "Phone online: " + diagnostic.online, "Message: " + diagnostic.message, "Code: " + (diagnostic.code ?? "Not provided")].join("\n");
+          if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(report).then(() => notify("Error details copied.")).catch(() => notify("Copy failed. Please screenshot this panel."));
+          else notify("Copy is not available. Please screenshot this panel.");
+        }}>Copy error details</button>
+        <p style={{ color: "#64748b", fontSize: 11, margin: "9px 0 0" }}>No passwords or secret keys are included. If this keeps happening, contact support with these details.</p>
+      </section>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
     </div>
   );
