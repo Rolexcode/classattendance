@@ -208,6 +208,7 @@ function App() {
   const [toast, setToast] = useState("");
   const [diagnostic, setDiagnostic] = useState<VisibleDiagnostic | null>(null);
   const [activating, setActivating] = useState(false);
+  const [activationAccuracy, setActivationAccuracy] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [dataLoading, setDataLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
@@ -419,7 +420,11 @@ function App() {
     setActivating(true);
     try {
       if (!navigator.geolocation) throw new Error("Location is not supported by this browser.");
-      const position = await getBestLocation({ durationMs: 20000, targetAccuracyM: 25 });
+      const position = await getBestLocation({
+        durationMs: 20000,
+        targetAccuracyM: 25,
+        onProgress: (fix) => setActivationAccuracy(Math.round(fix.coords.accuracy)),
+      });
       await activateAttendanceSession(selectedSession.id, {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
@@ -439,6 +444,7 @@ function App() {
       notify(message);
     } finally {
       setActivating(false);
+      setActivationAccuracy(null);
     }
   }
 
@@ -679,7 +685,7 @@ function App() {
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>}
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>}
             {!qrToken && qrSessionLive && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
-            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? "Getting location..." : "Activate location"}</button>}
+            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? (activationAccuracy !== null ? `Getting location... ±${activationAccuracy}m` : "Getting location...") : "Activate location"}</button>}
             {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
             {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
             {selectedSession.status === "Expired" && <span className="status-tag completed">Session expired</span>}
@@ -695,16 +701,14 @@ function App() {
         <div style={{ marginTop: 12, padding: 12, background: "#fff5f5", borderRadius: 10, overflowWrap: "anywhere", fontSize: 14, lineHeight: 1.5 }}>
           <strong>Error</strong><div>{diagnostic.message}</div>
           {diagnostic.code && <div style={{ marginTop: 6 }}><strong>Code:</strong> {diagnostic.code}</div>}
-          {diagnostic.details && <div style={{ marginTop: 6 }}><strong>Details:</strong> {diagnostic.details}</div>}
-          {diagnostic.hint && <div style={{ marginTop: 6 }}><strong>Hint:</strong> {diagnostic.hint}</div>}
         </div>
         <div style={{ color: "#475569", fontSize: 12, margin: "10px 0 12px" }}>Phone internet: {diagnostic.online ? "Connected" : "Offline"}. This does not prove Supabase is reachable.</div>
         <button type="button" className="primary-button" style={{ width: "100%", justifyContent: "center" }} onClick={() => {
-          const report = ["ClassAttendance error report", "Operation: " + diagnostic.operation, "Time: " + diagnostic.timestamp, "Phone online: " + diagnostic.online, "Message: " + diagnostic.message, "Code: " + (diagnostic.code ?? "Not provided"), "Details: " + (diagnostic.details ?? "Not provided"), "Hint: " + (diagnostic.hint ?? "Not provided")].join("\n");
-          if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(report).then(() => notify("Error report copied. Paste it into this chat.")).catch(() => notify("Copy failed. Please screenshot this panel."));
-          else notify("Please screenshot this panel and send it here.");
-        }}>Copy error report</button>
-        <p style={{ color: "#64748b", fontSize: 11, margin: "9px 0 0" }}>No passwords or secret keys are included. You can also send me a screenshot.</p>
+          const report = ["ClassAttendance error details", "Operation: " + diagnostic.operation, "Time: " + diagnostic.timestamp, "Phone online: " + diagnostic.online, "Message: " + diagnostic.message, "Code: " + (diagnostic.code ?? "Not provided")].join("\n");
+          if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(report).then(() => notify("Error details copied.")).catch(() => notify("Copy failed. Please screenshot this panel."));
+          else notify("Copy is not available. Please screenshot this panel.");
+        }}>Copy error details</button>
+        <p style={{ color: "#64748b", fontSize: 11, margin: "9px 0 0" }}>No passwords or secret keys are included. If this keeps happening, contact support with these details.</p>
       </section>}
       {toast && <div className="toast"><Check size={16} />{toast}</div>}
     </div>

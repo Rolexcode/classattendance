@@ -11,6 +11,7 @@ type Application = {
   faculty?: string | null;
   department?: string | null;
   verification_status?: string | null;
+  email?: string | null;
   created_at?: string | null;
   [key: string]: unknown;
 };
@@ -49,7 +50,7 @@ export default function AdminPage() {
 
   const filtered = useMemo(() => applications.filter((item) => {
     const status = item.verification_status ?? "pending";
-    const text = [item.full_name, item.institution, item.institution_name, item.faculty, item.department, item.id].join(" ").toLowerCase();
+    const text = [item.full_name, item.email, item.institution, item.institution_name, item.faculty, item.department, item.id].join(" ").toLowerCase();
     return (filter === "all" || status === filter) && text.includes(search.toLowerCase());
   }), [applications, filter, search]);
 
@@ -101,7 +102,7 @@ export default function AdminPage() {
           <article><span>Rejected / suspended</span><strong>{applications.filter((a) => ["rejected", "suspended"].includes(a.verification_status ?? "")).length}</strong></article>
         </div>
         <section className="panel admin-table-panel">
-          <div className="admin-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, institution, department..." /></div><select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter by status"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option></select></div>
+          <div className="admin-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email, institution..." /></div><select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter by status"><option value="all">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="suspended">Suspended</option></select></div>
           {notice && <div className="admin-notice"><Check size={16} />{notice}<button onClick={() => setNotice("")} aria-label="Dismiss notice"><X size={14} /></button></div>}
           {error && <div className="admin-error" role="alert"><ShieldAlert size={17} /><span>{error}</span><button onClick={() => void loadApplications()}>Retry</button></div>}
           {loading ? <div className="admin-empty"><RefreshCw className="spin" size={22} /><p>Loading lecturer applications…</p></div> :
@@ -111,7 +112,7 @@ export default function AdminPage() {
                 const status = item.verification_status ?? "pending";
                 const busy = busyId === item.id;
                 return <tr key={item.id}>
-                  <td><strong>{item.academic_title ? item.academic_title + " " : ""}{item.full_name || "Name not provided"}</strong><small>{item.id}</small></td>
+                  <td><strong>{item.academic_title ? item.academic_title + " " : ""}{item.full_name || "Name not provided"}</strong><small>{item.email ?? "Email not available"}</small><small>{item.id}</small></td>
                   <td>{String(item.institution ?? item.institution_name ?? "Not provided")}</td>
                   <td>{String(item.faculty ?? "—")}<small>{String(item.department ?? "Department not provided")}</small></td>
                   <td>{item.created_at ? new Date(item.created_at).toLocaleDateString() : "—"}</td>

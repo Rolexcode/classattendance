@@ -6,6 +6,15 @@ import {
   sha256,
 } from "../_shared/http.ts";
 
+// Records why a check-in was turned away (status and reason code only, no
+// personal data) so problems students hit can be diagnosed from the logs.
+function respond(body: unknown, status = 200): Response {
+  if (status >= 400) {
+    console.warn("check-in rejected", { status, code: (body as { code?: unknown } | null)?.code ?? null });
+  }
+  return jsonResponse(body, status);
+}
+
 function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const earthRadius = 6_371_000;
   const toRadians = (degrees: number) => degrees * Math.PI / 180;
@@ -25,7 +34,7 @@ Deno.serve(async (request) => {
   try {
     const body = await request.json().catch(() => null);
     if (!body || typeof body.token !== "string" || !/^[a-f0-9]{64}$/i.test(body.token)) {
-      return jsonResponse({ error: "This QR code is invalid. Scan the current session QR code again.", code: "INVALID_QR" }, 400);
+      return respond({ error: "This QR code is invalid. Scan the current session QR code again.", code: "INVALID_QR" }, 400);
     }
 
     const studentName = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
@@ -33,20 +42,20 @@ Deno.serve(async (request) => {
     const deviceKey = typeof body.deviceKey === "string" ? body.deviceKey : "";
 
     if (studentName.length < 2 || studentName.length > 120) {
-      return jsonResponse({ error: "Enter your full name (2–120 characters)." }, 400);
+      return respond({ error: "Enter your full name (2–120 characters)." }, 400);
     }
     if (matricNumber.length < 3 || matricNumber.length > 40) {
-      return jsonResponse({ error: "Enter a valid matric number." }, 400);
+      return respond({ error: "Enter a valid matric number." }, 400);
     }
     if (deviceKey.length < 16 || deviceKey.length > 128) {
-      return jsonResponse({ error: "This browser could not establish a check-in identifier. Refresh and try again." }, 400);
+      return respond({ error: "This browser could not establish a check-in identifier. Refresh and try again." }, 400);
     }
 
     const { latitude, longitude, accuracyM } = body;
     if (!isFiniteNumber(latitude) || latitude < -90 || latitude > 90 ||
         !isFiniteNumber(longitude) || longitude < -180 || longitude > 180 ||
         !isFiniteNumber(accuracyM) || accuracyM <= 0 || accuracyM > 100) {
-      return jsonResponse({
+      return respond({
         error: "Your location accuracy is too low. Turn on precise location and try again.",
         code: "LOCATION_ACCURACY_TOO_LOW",
       }, 400);
@@ -60,10 +69,10 @@ Deno.serve(async (request) => {
       .eq("qr_token_hash", tokenHash)
       .maybeSingle();
 
-    if (sessionError) return jsonResponse({ error: "We couldn't verify this attendance session." }, 500);
-    if (!session) return jsonResponse({ error: "This QR code is invalid or has been replaced.", code: "INVALID_QR" }, 404);
+    if (sessionError) return respond({ error: "We couldn't verify this attendance session." }, 500);
+    if (!session) return respond({ error: "This QR code is invalid or has been replaced.", code: "INVALID_QR" }, 404);
     if (session.status !== "active") {
-      return jsonResponse({ error: "This attendance session is not active yet or has already closed.", code: "SESSION_NOT_ACTIVE" }, 409);
+      return respond({ error: "This attendance session is not active yet or has already closed.", code: "SESSION_NOT_ACTIVE" }, 409);
     }
 
     const now = Date.now();
@@ -71,17 +80,17 @@ Deno.serve(async (request) => {
     const endsAt = new Date(session.scheduled_end).getTime();
 
     if (now < startsAt - 10 * 60_000) {
-      return jsonResponse({ error: "Check-in is not open yet. Please wait for the scheduled lecture time.", code: "SESSION_NOT_OPEN" }, 409);
+      return respond({ error: "Check-in is not open yet. Please wait for the scheduled lecture time.", code: "SESSION_NOT_OPEN" }, 409);
     }
     if (now > endsAt) {
       await admin.from("attendance_sessions")
         .update({ status: "expired", closed_at: new Date().toISOString() })
         .eq("id", session.id)
         .eq("status", "active");
-      return jsonResponse({ error: "The attendance window has ended.", code: "SESSION_EXPIRED" }, 409);
+      return respond({ error: "The attendance window has ended.", code: "SESSION_EXPIRED" }, 409);
     }
     if (session.lecturer_latitude === null || session.lecturer_longitude === null) {
-      return jsonResponse({ error: "The lecturer's activation location is missing. Contact your lecturer.", code: "SESSION_LOCATION_MISSING" }, 409);
+      return respond({ error: "The lecturer's activation location is missing. Contact your lecturer.", code: "SESSION_LOCATION_MISSING" }, 409);
     }
 
     // Rate limit first, so repeated location guesses are counted and cannot be
@@ -102,15 +111,15 @@ Deno.serve(async (request) => {
 
     if (limitError) {
       console.error("check-in rate limiter failed", limitError);
-      return jsonResponse({ error: "Check-in is temporarily unavailable. Please retry shortly." }, 503);
+      return respond({ error: "Check-in is temporarily unavailable. Please retry shortly." }, 503);
     }
     if (withinLimit !== true) {
-      return jsonResponse({ error: "Too many check-in attempts from this device or network. Wait a few minutes and try again.", code: "RATE_LIMITED" }, 429);
+      return respond({ error: "Too many check-in attempts from this device or network. Wait a few minutes and try again.", code: "RATE_LIMITED" }, 429);
     }
 
     const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
     if (accuracyM > maxAccuracy) {
-      return jsonResponse({
+      return respond({
         error: `Your location accuracy (±${Math.round(accuracyM)}m) is not precise enough for this ${session.allowed_radius_m}m attendance area. Keep location enabled and retry. Indoor GPS may take longer to settle.`,
         code: "LOCATION_ACCURACY_TOO_LOW",
       }, 400);
@@ -124,7 +133,7 @@ Deno.serve(async (request) => {
     );
 
     if (distanceM > session.allowed_radius_m) {
-      return jsonResponse({
+      return respond({
         error: "You appear to be outside the attendance area for this session. Move closer to the lecture venue and try again.",
         code: "OUTSIDE_ATTENDANCE_RADIUS",
       }, 403);
@@ -143,7 +152,7 @@ Deno.serve(async (request) => {
 
     if (insertError || !result || typeof result !== "object") {
       console.error("atomic attendance insert failed", insertError);
-      return jsonResponse({ error: "Your attendance could not be saved. Please try again." }, 500);
+      return respond({ error: "Your attendance could not be saved. Please try again." }, 500);
     }
 
     if (result.ok !== true) {
@@ -153,22 +162,27 @@ Deno.serve(async (request) => {
         result.code === "MATRIC_ALREADY_CHECKED_IN" ||
         result.code === "DEVICE_ALREADY_CHECKED_IN" ||
         result.code === "DUPLICATE_CHECK_IN" ? 409 : 500;
-      return jsonResponse({ error: result.error, code: result.code }, status);
+      return respond({ error: result.error, code: result.code }, status);
     }
 
     const record = result.attendance;
+    // The same browser re-sending the same matric number is not a new check-in.
+    // Report the original one so the student sees "already checked in" instead
+    // of a fresh success message.
+    const alreadyCheckedIn = result.duplicate === true;
 
-    return jsonResponse({
+    return respond({
       success: true,
+      alreadyCheckedIn,
       attendance: {
         id: record.id,
         submittedAt: record.submitted_at,
         verificationStatus: record.verification_status,
         distanceMetres: record.distance_from_lecturer_m,
       },
-    }, 201);
+    }, alreadyCheckedIn ? 200 : 201);
   } catch (error) {
     console.error("student-check-in failed", error);
-    return jsonResponse({ error: "An unexpected server error occurred." }, 500);
+    return respond({ error: "An unexpected server error occurred." }, 500);
   }
 });

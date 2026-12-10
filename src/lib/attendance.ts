@@ -95,6 +95,7 @@ export async function submitStudentCheckIn(
   input: StudentCheckInInput,
 ): Promise<{
   success: true;
+  alreadyCheckedIn?: boolean;
   attendance: {
     id: string;
     submittedAt: string;
@@ -198,4 +199,26 @@ export async function listRecentAttendance(limit: number): Promise<AttendanceRec
 export async function expireStaleSessions(): Promise<void> {
   const { error } = await supabase.rpc("expire_stale_sessions");
   if (error) console.warn("Could not close timed-out sessions:", error.message);
+}
+
+export type ProximityResult = {
+  state: "measured" | "weak_gps" | "waiting" | "ended" | "invalid";
+  bars: number;
+  canSubmit: boolean;
+  label: string;
+  message: string;
+  accuracyM?: number;
+  maxAccuracyM?: number;
+};
+
+// Asks the server how close this reading is to the lecturer. The answer is a
+// signal level only; the exact distance and the lecturer's position stay private.
+export async function checkProximity(input: {
+  token: string;
+  latitude: number;
+  longitude: number;
+  accuracyM: number;
+  deviceKey: string;
+}): Promise<ProximityResult> {
+  return invoke("proximity-check", input as unknown as Record<string, unknown>);
 }
