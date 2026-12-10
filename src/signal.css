@@ -59,4 +59,8 @@
 .signal-copy small { font-size: 12px; line-height: 1.45; color: #5b6778; }
 .signal-copy .signal-gps { color: #7b8798; }
 
+.signal-copy .signal-trend { font-weight: 600; }
+.signal-copy .signal-trend.closer { color: #12a05c; }
+.signal-copy .signal-trend.away { color: #b54708; }
+
 .signal-start { margin: -6px 0 16px; width: 100%; justify-content: center; }

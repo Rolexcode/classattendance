@@ -9,6 +9,7 @@ export function useLiveLocation(enabled: boolean) {
   const latestRef = useRef<GeolocationPosition | null>(null);
   const recentRef = useRef<GeolocationPosition[]>([]);
   const [hasFix, setHasFix] = useState(false);
+  const [fixCount, setFixCount] = useState(0);
   const [accuracyM, setAccuracyM] = useState<number | null>(null);
   const [errorCode, setErrorCode] = useState<number | null>(null);
 
@@ -25,6 +26,7 @@ export function useLiveLocation(enabled: boolean) {
         const now = Date.now();
         recentRef.current = [...recentRef.current.filter((item) => now - item.timestamp < RECENT_MS), position];
         setHasFix(true);
+        setFixCount((count) => count + 1);
         setAccuracyM(position.coords.accuracy);
         setErrorCode(null);
       },
@@ -46,5 +48,5 @@ export function useLiveLocation(enabled: boolean) {
     return best;
   }
 
-  return { latestRef, hasFix, accuracyM, errorCode, bestRecent };
+  return { latestRef, hasFix, fixCount, accuracyM, errorCode, bestRecent };
 }
