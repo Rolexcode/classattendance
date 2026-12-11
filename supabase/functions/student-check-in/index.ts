@@ -1,8 +1,11 @@
 import {
+  clientIp,
   createAdminClient,
+  distanceInMetres,
   handleOptions,
   isFiniteNumber,
   jsonResponse,
+  publicCourse,
   sha256,
 } from "../_shared/http.ts";
 
@@ -13,18 +16,6 @@ function respond(body: unknown, status = 200): Response {
     console.warn("check-in rejected", { status, code: (body as { code?: unknown } | null)?.code ?? null });
   }
   return jsonResponse(body, status);
-}
-
-function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const earthRadius = 6_371_000;
-  const toRadians = (degrees: number) => degrees * Math.PI / 180;
-  const dLat = toRadians(lat2 - lat1);
-  const dLon = toRadians(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) *
-    Math.sin(dLon / 2) ** 2;
-  return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 Deno.serve(async (request) => {
@@ -42,13 +33,13 @@ Deno.serve(async (request) => {
     const deviceKey = typeof body.deviceKey === "string" ? body.deviceKey : "";
 
     if (studentName.length < 2 || studentName.length > 120) {
-      return respond({ error: "Enter your full name (2–120 characters)." }, 400);
+      return respond({ error: "Enter your full name (2–120 characters).", code: "INVALID_NAME" }, 400);
     }
     if (matricNumber.length < 3 || matricNumber.length > 40) {
-      return respond({ error: "Enter a valid matric number." }, 400);
+      return respond({ error: "Enter a valid matric number.", code: "INVALID_MATRIC" }, 400);
     }
     if (deviceKey.length < 16 || deviceKey.length > 128) {
-      return respond({ error: "This browser could not establish a check-in identifier. Refresh and try again." }, 400);
+      return respond({ error: "This browser could not establish a check-in identifier. Refresh and try again.", code: "INVALID_DEVICE" }, 400);
     }
 
     const { latitude, longitude, accuracyM } = body;
@@ -65,14 +56,16 @@ Deno.serve(async (request) => {
     const tokenHash = await sha256(body.token);
     const { data: session, error: sessionError } = await admin
       .from("attendance_sessions")
-      .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, lecturer_accuracy_m, allowed_radius_m")
+      .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, allowed_radius_m, course:courses(course_code, title)")
       .eq("qr_token_hash", tokenHash)
       .maybeSingle();
 
     if (sessionError) return respond({ error: "We couldn't verify this attendance session." }, 500);
     if (!session) return respond({ error: "This QR code is invalid or has been replaced.", code: "INVALID_QR" }, 404);
     if (session.status !== "active") {
-      return respond({ error: "This attendance session is not active yet or has already closed.", code: "SESSION_NOT_ACTIVE" }, 409);
+      return session.status === "scheduled"
+        ? respond({ error: "Attendance has not started yet. Your lecturer needs to activate it at the venue.", code: "SESSION_NOT_ACTIVE" }, 409)
+        : respond({ error: "This attendance session has ended.", code: "SESSION_EXPIRED" }, 409);
     }
 
     const now = Date.now();
@@ -84,7 +77,7 @@ Deno.serve(async (request) => {
     }
     if (now > endsAt) {
       await admin.from("attendance_sessions")
-        .update({ status: "expired", closed_at: new Date().toISOString() })
+        .update({ status: "closed", closed_at: session.scheduled_end })
         .eq("id", session.id)
         .eq("status", "active");
       return respond({ error: "The attendance window has ended.", code: "SESSION_EXPIRED" }, 409);
@@ -95,12 +88,7 @@ Deno.serve(async (request) => {
 
     // Rate limit first, so repeated location guesses are counted and cannot be
     // used to work out where the lecturer is.
-    const forwardedFor = request.headers.get("x-forwarded-for") ?? "";
-    const ip = forwardedFor.split(",")[0].trim() ||
-      request.headers.get("cf-connecting-ip") ||
-      request.headers.get("x-real-ip") ||
-      "unknown";
-    const ipHash = await sha256(`${session.id}:ip:${ip}`);
+    const ipHash = await sha256(`${session.id}:ip:${clientIp(request)}`);
     const deviceHash = await sha256(`${session.id}:device:${deviceKey}`);
 
     const { data: withinLimit, error: limitError } = await admin.rpc("consume_checkin_attempt", {
@@ -156,28 +144,23 @@ Deno.serve(async (request) => {
     }
 
     if (result.ok !== true) {
-      const status = result.code === "SESSION_NOT_ACTIVE" ||
-        result.code === "SESSION_NOT_OPEN" ||
-        result.code === "SESSION_EXPIRED" ||
-        result.code === "MATRIC_ALREADY_CHECKED_IN" ||
-        result.code === "DEVICE_ALREADY_CHECKED_IN" ||
-        result.code === "DUPLICATE_CHECK_IN" ? 409 : 500;
-      return respond({ error: result.error, code: result.code }, status);
+      const conflict = ["SESSION_NOT_ACTIVE", "SESSION_NOT_OPEN", "SESSION_EXPIRED", "MATRIC_ALREADY_CHECKED_IN",
+        "DEVICE_ALREADY_CHECKED_IN", "DUPLICATE_CHECK_IN"].includes(result.code);
+      return respond({ error: result.error, code: result.code }, conflict ? 409 : 500);
     }
 
     const record = result.attendance;
-    // The same browser re-sending the same matric number is not a new check-in.
-    // Report the original one so the student sees "already checked in" instead
-    // of a fresh success message.
     const alreadyCheckedIn = result.duplicate === true;
 
+    // The verification outcome is deliberately not returned: telling a student
+    // their check-in was flagged would only help someone tune a fake location.
     return respond({
       success: true,
       alreadyCheckedIn,
+      course: publicCourse(session.course),
       attendance: {
         id: record.id,
         submittedAt: record.submitted_at,
-        verificationStatus: record.verification_status,
         distanceMetres: record.distance_from_lecturer_m,
       },
     }, alreadyCheckedIn ? 200 : 201);
