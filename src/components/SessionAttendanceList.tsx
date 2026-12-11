@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, RefreshCw, Search, X } from "lucide-react";
+import { Download, RefreshCw, Search, TriangleAlert, X } from "lucide-react";
 import {
+  describeFlags,
   fetchAllSessionAttendance,
   listSessionAttendance,
   type AttendanceListRow,
@@ -41,6 +42,7 @@ export default function SessionAttendanceList({
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [tick, setTick] = useState(0);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
 
   // Wait a moment after typing before searching, and go back to page one.
   useEffect(() => {
@@ -54,7 +56,7 @@ export default function SessionAttendanceList({
   const load = useCallback(async () => {
     setError("");
     try {
-      const result = await listSessionAttendance(sessionId, { page, pageSize: PAGE_SIZE, search });
+      const result = await listSessionAttendance(sessionId, { page, pageSize: PAGE_SIZE, search, flaggedOnly });
       setRows(result.rows);
       setTotal(result.total);
     } catch (loadError) {
@@ -62,7 +64,7 @@ export default function SessionAttendanceList({
     } finally {
       setLoading(false);
     }
-  }, [sessionId, page, search]);
+  }, [sessionId, page, search, flaggedOnly]);
 
   useEffect(() => {
     void load();
@@ -80,7 +82,8 @@ export default function SessionAttendanceList({
     try {
       const all = await fetchAllSessionAttendance(sessionId);
       const csvRows: unknown[][] = [
-        ["Course", "Course title", "Date", "No.", "Student name", "Matric number", "Time checked in"],
+        ["Course", "Course title", "Date", "No.", "Student name", "Matric number", "Time checked in",
+          "Distance from lecturer (m)", "GPS accuracy (m)", "Check", "Flag reason"],
         ...all.map((row, index) => [
           courseCode,
           courseTitle,
@@ -89,6 +92,10 @@ export default function SessionAttendanceList({
           row.student_name,
           row.matric_number,
           new Date(row.submitted_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          row.distance_from_lecturer_m === null ? "" : Math.round(row.distance_from_lecturer_m),
+          row.student_accuracy_m === null ? "" : Math.round(row.student_accuracy_m),
+          row.verification_status === "flagged" ? "Flagged" : "OK",
+          describeFlags(row.flag_reasons),
         ]),
       ];
       downloadCsv(`${safeFilePart(courseCode)}_${safeFilePart(dateLabel)}_attendance.csv`, csvRows);
@@ -120,6 +127,11 @@ export default function SessionAttendanceList({
           <strong>{total}</strong> checked in{expectedStudents > 0 ? ` of about ${expectedStudents} expected` : ""}
           {status === "Active" ? " · updates every 15 seconds" : ""}
         </p>
+        <p className="flag-explainer">
+          Distance is measured from where you activated the session. A flagged check-in was still recorded:
+          it shares the exact same GPS reading as another student, which usually means one phone checking in
+          for several people or a fake-location app.
+        </p>
 
         <div className="toolbar" style={{ margin: "0 0 14px", flexWrap: "wrap" }}>
           <div className="search-box">
@@ -131,6 +143,10 @@ export default function SessionAttendanceList({
               style={{ border: 0, height: "auto", padding: 0 }}
             />
           </div>
+          <label className="flag-filter">
+            <input type="checkbox" checked={flaggedOnly} onChange={(event) => { setFlaggedOnly(event.target.checked); setPage(0); }} />
+            Flagged only
+          </label>
           <button type="button" className="outline-button" onClick={() => setTick((value) => value + 1)}>
             <RefreshCw size={14} /> Refresh
           </button>
@@ -144,7 +160,7 @@ export default function SessionAttendanceList({
         <div className="course-table-wrap">
           <table>
             <thead>
-              <tr><th>NO.</th><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME</th></tr>
+              <tr><th>NO.</th><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME</th><th>DISTANCE</th><th>CHECK</th></tr>
             </thead>
             <tbody>
               {rows.map((row, index) => (
@@ -153,6 +169,16 @@ export default function SessionAttendanceList({
                   <td><strong>{row.student_name}</strong></td>
                   <td>{row.matric_number}</td>
                   <td>{new Date(row.submitted_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
+                  <td>
+                    {row.distance_from_lecturer_m === null ? "—" : `${Math.round(row.distance_from_lecturer_m)}m`}
+                    {row.student_accuracy_m !== null && <small className="row-subtle">±{Math.round(row.student_accuracy_m)}m GPS</small>}
+                  </td>
+                  <td>
+                    {row.verification_status === "flagged"
+                      ? <span className="flag-badge" title={describeFlags(row.flag_reasons)}><TriangleAlert size={12} /> Flagged</span>
+                      : <span className="row-ok">OK</span>}
+                    {row.verification_status === "flagged" && <small className="row-subtle">{describeFlags(row.flag_reasons)}</small>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -161,7 +187,7 @@ export default function SessionAttendanceList({
 
         {!loading && rows.length === 0 && !error && (
           <p style={{ textAlign: "center", color: "#98a3b2", fontSize: 12, padding: "26px 0" }}>
-            {search ? "No one matches that search." : "No one has checked in yet."}
+            {flaggedOnly ? "No flagged check-ins." : search ? "No one matches that search." : "No one has checked in yet."}
           </p>
         )}
         {loading && <p style={{ textAlign: "center", color: "#98a3b2", fontSize: 12, padding: "26px 0" }}>Loading...</p>}
