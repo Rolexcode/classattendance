@@ -59,6 +59,7 @@ type AttendanceSession = {
   time: string;
   status: "Active" | "Scheduled" | "Completed" | "Expired";
   present: number;
+  flagged: number;
   radius: number;
   scheduledStart: string;
   scheduledEnd: string;
@@ -91,6 +92,7 @@ function mapSession(row: AttendanceSessionRow): AttendanceSession {
         ? (new Date(row.scheduled_end).getTime() <= Date.now() ? "Expired" : "Scheduled")
         : row.status === "expired" ? "Expired" : "Completed",
     present: 0,
+    flagged: 0,
     radius: row.allowed_radius_m,
     scheduledStart: row.scheduled_start,
     scheduledEnd: row.scheduled_end,
@@ -235,11 +237,15 @@ function App() {
         setSelectedCourse((current) => current
           ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
           : mappedCourses[0] ?? null);
-        setSessions(sessionRows.map((row) => ({ ...mapSession(row), present: counts.get(row.id) ?? 0 })));
+        setSessions(sessionRows.map((row) => ({
+          ...mapSession(row),
+          present: counts.get(row.id)?.present ?? 0,
+          flagged: counts.get(row.id)?.flagged ?? 0,
+        })));
         for (const row of sessionRows) {
           if (row.status === "closed" || row.status === "expired" || new Date(row.scheduled_end).getTime() <= Date.now()) forgetQr(row.id);
         }
-        setTotalCheckIns(Array.from(counts.values()).reduce((sum, value) => sum + value, 0));
+        setTotalCheckIns(Array.from(counts.values()).reduce((sum, value) => sum + value.present, 0));
         setAttendanceRecords(recent);
       })
       .catch((error) => {
@@ -252,6 +258,30 @@ function App() {
   useEffect(() => {
     if (!selectedCourse && courses.length > 0) setSelectedCourse(courses[0]);
   }, [courses, selectedCourse]);
+
+  // While a session is live, keep its check-in count current without reloading
+  // everything else.
+  const hasLiveSession = sessions.some((session) => session.status === "Active");
+  useEffect(() => {
+    if (!hasLiveSession) return;
+    let stopped = false;
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      getAttendanceCounts()
+        .then((counts) => {
+          if (stopped) return;
+          setSessions((items) => items.map((item) => ({
+            ...item,
+            present: counts.get(item.id)?.present ?? item.present,
+            flagged: counts.get(item.id)?.flagged ?? item.flagged,
+          })));
+          setTotalCheckIns(Array.from(counts.values()).reduce((sum, value) => sum + value.present, 0));
+        })
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 15000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [hasLiveSession]);
 
   function notify(message: string) {
     setToast(message);
@@ -642,8 +672,8 @@ function App() {
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
               <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(totalCheckIns)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Check-ins per session" value={sessions.length ? (totalCheckIns / sessions.length).toFixed(1) : "0"} note="Recorded check-ins per session" icon={<Activity size={18} />} tone="violet" /></section>
-              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="text-button" onClick={() => setListSession(session)}>View list</button><button className="text-button" onClick={() => void openSessionQr(session)}>QR</button></td></tr>; })}</tbody></table></div></section>
-              <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Server-verified check-ins</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{attendanceRecords.slice(0, 10).map((record) => <tr key={record.id}><td><strong>{record.student_name}</strong></td><td>{record.matric_number}</td><td>{new Date(record.submitted_at).toLocaleString()}</td><td><span className="verified-label"><Check size={14} /> {record.verification_status}</span></td></tr>)}</tbody></table></div></section>
+              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}{session.flagged > 0 && <small className="flag-note">{session.flagged} flagged</small>}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="text-button" onClick={() => setListSession(session)}>View list</button><button className="text-button" onClick={() => void openSessionQr(session)}>QR</button></td></tr>; })}</tbody></table></div></section>
+              <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Server-verified check-ins</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{attendanceRecords.slice(0, 10).map((record) => <tr key={record.id}><td><strong>{record.student_name}</strong></td><td>{record.matric_number}</td><td>{new Date(record.submitted_at).toLocaleString()}</td><td>{record.verification_status === "flagged" ? <span className="flag-badge">Flagged</span> : <span className="verified-label"><Check size={14} /> accepted</span>}</td></tr>)}</tbody></table></div></section>
             </>
           )}
           <footer className="page-footer"><span>© 2026 ClassAttendance</span><span>Built for better classrooms <span className="footer-heart">✦</span></span></footer>
