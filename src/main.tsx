@@ -14,17 +14,17 @@ root.render(
   </main>,
 );
 
-const page = isStudentCheckIn
-  ? import("./components/StudentCheckIn")
-  : import("./App");
+type PageModule = { default: React.ComponentType };
 
-page.then(({ default: Page }) => {
+function mount({ default: Page }: PageModule) {
   root.render(
     <React.StrictMode>
       <Page />
     </React.StrictMode>,
   );
-}).catch((error) => {
+}
+
+function showLoadError(error: unknown) {
   console.error("Application entry failed:", error);
   root.render(
     <main className="student-checkin">
@@ -35,4 +35,13 @@ page.then(({ default: Page }) => {
       </section>
     </main>,
   );
-});
+}
+
+// Each page is loaded by its own statement. Written as one conditional
+// expression, the minifier merged the two imports and the student page lost its
+// stylesheet while preloading the whole lecturer app.
+if (isStudentCheckIn) {
+  import("./components/StudentCheckIn").then(mount, showLoadError);
+} else {
+  import("./App").then(mount, showLoadError);
+}

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, MapPin, QrCode, ShieldCheck } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpRight, CalendarCheck, Check, MapPin, QrCode, ShieldCheck } from "lucide-react";
 import "../signal.css";
-import { checkProximity, submitStudentCheckIn, type ProximityResult } from "../lib/attendance";
+import { ApiError, NetworkError, checkProximity, submitStudentCheckIn, type ProximityResult, type SessionCourse } from "../lib/studentApi";
 import { getDeviceKey } from "../lib/deviceKey";
 import { getBestLocation } from "../lib/location";
 import { useLiveLocation } from "../lib/useLiveLocation";
+import { readCheckIn, readStudentDetails, saveCheckIn, saveStudentDetails, type RememberedCheckIn } from "../lib/studentMemory";
 
 // How often the signal asks the server. It checks soon after the phone has moved
 // a few metres, and only occasionally when it has not, so a full class stays
@@ -31,17 +32,26 @@ function gpsStrength(accuracyM: number | null): string {
   return `GPS signal: very weak (±${rounded}m)`;
 }
 
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+function readToken(): string {
+  return window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
+}
+
 export default function StudentCheckIn() {
-  const [name, setName] = useState("");
-  const [matric, setMatric] = useState("");
-  const [status, setStatus] = useState<"idle" | "locating" | "success" | "already" | "error">("idle");
+  const [token] = useState(readToken);
+  const validToken = /^[a-f0-9]{64}$/i.test(token);
+  const [remembered, setRemembered] = useState<RememberedCheckIn | null>(() => validToken ? readCheckIn(token) : null);
+  const [name, setName] = useState(() => readStudentDetails().name);
+  const [matric, setMatric] = useState(() => readStudentDetails().matric);
+  const [status, setStatus] = useState<"idle" | "locating" | "success" | "already" | "error">(() => remembered ? "already" : "idle");
   const [message, setMessage] = useState("");
+  const [course, setCourse] = useState<SessionCourse>(() => remembered?.course ?? null);
   const [signalOn, setSignalOn] = useState(false);
   const [proximity, setProximity] = useState<ProximityResult | null>(null);
   const [signalError, setSignalError] = useState("");
   const [signalPaused, setSignalPaused] = useState(false);
   const [trend, setTrend] = useState<"closer" | "away" | null>(null);
-  const [checkInDetails, setCheckInDetails] = useState<{ distanceM: number; accuracyM: number } | null>(null);
   const inFlight = useRef(false);
   const lastCheckAt = useRef(0);
   const lastCheckedFix = useRef<{ lat: number; lon: number } | null>(null);
@@ -49,12 +59,12 @@ export default function StudentCheckIn() {
   const barHistory = useRef<number[]>([]);
   const checkRef = useRef<() => void>(() => undefined);
   const submitting = useRef(false);
-  const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
-  const validToken = /^[a-f0-9]{64}$/i.test(token);
-  const live = useLiveLocation(signalOn && status !== "success" && status !== "already");
+  const done = status === "success" || status === "already";
+  const live = useLiveLocation(signalOn && !done);
 
   // Returning visitors who already allowed location see their signal straight away.
   useEffect(() => {
+    if (done || !validToken) return;
     let cancelled = false;
     try {
       void navigator.permissions?.query({ name: "geolocation" as PermissionName })
@@ -81,7 +91,7 @@ export default function StudentCheckIn() {
   // a short local timer, but only sends a request when the phone has moved or
   // enough time has passed.
   checkRef.current = () => {
-    if (!signalOn || !validToken || status === "success" || status === "already") return;
+    if (!signalOn || !validToken || done) return;
     if (inFlight.current || document.visibilityState !== "visible") return;
     const fix = live.latestRef.current;
     if (!fix) return;
@@ -113,9 +123,10 @@ export default function StudentCheckIn() {
     })
       .then((result) => {
         setProximity(result);
+        if (result.course) setCourse(result.course);
         setSignalError("");
         // The arrow only appears when the signal level has moved the same way
-        // across the last readings. It adds nothing the bars do not already say.
+        // across the last readings.
         if (result.state === "measured") {
           barHistory.current = [...barHistory.current, result.bars].slice(-3);
           const [first, middle, last] = barHistory.current;
@@ -127,7 +138,9 @@ export default function StudentCheckIn() {
           setTrend(null);
         }
       })
-      .catch(() => setSignalError("Can't update your signal right now. Check your internet connection."))
+      .catch((error) => setSignalError(error instanceof ApiError && error.status === 429
+        ? "Checking too often. The signal will update again shortly."
+        : "Can't update your signal right now. Check your internet connection."))
       .finally(() => { inFlight.current = false; });
   };
 
@@ -143,12 +156,14 @@ export default function StudentCheckIn() {
     if (submitting.current) return;
     setMessage("");
 
+    const cleanName = name.trim().replace(/\s+/g, " ");
+    const cleanMatric = matric.trim().toUpperCase().replace(/\s+/g, "");
     if (!validToken) {
       setStatus("error");
       setMessage("This QR link is invalid. Scan the latest code shared by your lecturer.");
       return;
     }
-    if (!name.trim() || !matric.trim()) {
+    if (cleanName.length < 2 || cleanMatric.length < 3) {
       setStatus("error");
       setMessage("Enter your full name and matric number to continue.");
       return;
@@ -169,27 +184,30 @@ export default function StudentCheckIn() {
 
       const result = await submitStudentCheckIn({
         token,
-        name: name.trim().replace(/\s+/g, " "),
-        matric: matric.trim().toUpperCase().replace(/\s+/g, ""),
+        name: cleanName,
+        matric: cleanMatric,
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracyM: position.coords.accuracy,
         deviceKey: getDeviceKey(),
       });
-      if (result.alreadyCheckedIn) {
-        const when = new Date(result.attendance.submittedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        setStatus("already");
-        setMessage(`You already checked in for this session at ${when}. You don't need to do it again.`);
-      } else {
-        // Once attendance is recorded the student has already passed the location
-        // check, so showing how far they were from the lecturer is safe. The GPS
-        // accuracy is shown with it because the distance is only as good as that.
-        setCheckInDetails({ distanceM: result.attendance.distanceMetres, accuracyM: position.coords.accuracy });
-        setStatus("success");
-        setMessage("Your attendance has been recorded successfully.");
-      }
+      saveStudentDetails(cleanName, cleanMatric);
+      const resultCourse = result.course ?? course;
+      const record: RememberedCheckIn = {
+        name: cleanName,
+        matric: cleanMatric,
+        submittedAt: result.attendance.submittedAt,
+        distanceM: typeof result.attendance.distanceMetres === "number" ? result.attendance.distanceMetres : null,
+        accuracyM: result.alreadyCheckedIn ? null : position.coords.accuracy,
+        course: resultCourse,
+      };
+      saveCheckIn(token, record);
+      setRemembered(record);
+      setCourse(resultCourse);
+      setSignalOn(false);
+      setStatus(result.alreadyCheckedIn ? "already" : "success");
     } catch (error) {
-      const geoCode = typeof error === "object" && error !== null && "code" in error
+      const geoCode = typeof error === "object" && error !== null && !(error instanceof ApiError) && "code" in error
         ? Number((error as { code: unknown }).code)
         : null;
       const errorMessage = geoCode === 1
@@ -198,8 +216,8 @@ export default function StudentCheckIn() {
           ? "We couldn't determine your location. Turn on device location and try again."
           : geoCode === 3
             ? "Getting your location took too long. Keep location enabled and try again."
-            : error instanceof TypeError
-              ? "Connection problem. Check your internet and try submitting again."
+            : error instanceof NetworkError || error instanceof ApiError
+              ? error.message
               : error instanceof Error
                 ? error.message
                 : "Check-in could not be completed. Please try again.";
@@ -249,27 +267,41 @@ export default function StudentCheckIn() {
         <strong>class<span>attendance</span></strong>
       </header>
       <section className="student-card">
-        <div className="student-check-icon"><QrCode size={24} /></div>
-        <div className="section-kicker">STUDENT CHECK-IN</div>
-        <h1>Mark your attendance</h1>
-        <p className="student-intro">Enter your details and check in. The server checks the active session and permitted attendance area.</p>
+        {!done && (
+          <>
+            <div className="student-check-icon"><QrCode size={24} /></div>
+            <div className="section-kicker">STUDENT CHECK-IN</div>
+            <h1>Mark your attendance</h1>
+            <p className="student-intro">Enter your details and check in. The server checks the active session and permitted attendance area.</p>
+          </>
+        )}
         <div className="student-session">
-          <span>SESSION CODE</span>
-          <strong>{validToken ? token.slice(-8).toUpperCase() : "INVALID QR"}</strong>
+          <span>{course ? "COURSE" : "SESSION CODE"}</span>
+          <strong>{course ? `${course.code}${course.title ? ` · ${course.title}` : ""}` : validToken ? token.slice(-8).toUpperCase() : "INVALID QR"}</strong>
         </div>
-        {status === "success" || status === "already" ? (
-          <div className="checkin-success">
-            <span><Check size={22} /></span>
-            <h2>{status === "already" ? "Already checked in" : "Attendance recorded"}</h2>
-            <p>{message}</p>
-            <small><strong>{name.trim()}</strong></small>
-            <small>{matric.trim().toUpperCase()}</small>
-            {status === "success" && checkInDetails && (
-              <>
-                <small className="checkin-distance">Distance from lecturer: about {Math.round(checkInDetails.distanceM)}m</small>
-                <small className="checkin-distance-note">Your GPS accuracy was ±{Math.round(checkInDetails.accuracyM)}m, so treat this as a rough guide.</small>
-              </>
-            )}
+
+        {done && remembered ? (
+          <div className={`checkin-result ${status === "already" ? "is-already" : "is-success"}`} role="status">
+            <span className="checkin-result-icon">{status === "already" ? <CalendarCheck size={26} /> : <Check size={28} strokeWidth={3} />}</span>
+            <h2>{status === "already" ? "You're already checked in" : "Attendance recorded"}</h2>
+            <p>
+              {status === "already"
+                ? `Your check-in was recorded at ${timeOf(remembered.submittedAt)}. Nothing else to do, and no second entry was made.`
+                : `You checked in at ${timeOf(remembered.submittedAt)}. You can close this page.`}
+            </p>
+            <dl className="checkin-facts">
+              <div><dt>Name</dt><dd>{remembered.name}</dd></div>
+              <div><dt>Matric number</dt><dd>{remembered.matric}</dd></div>
+              {remembered.distanceM !== null && (
+                <div>
+                  <dt>Distance from lecturer</dt>
+                  <dd>
+                    About {Math.round(remembered.distanceM)}m
+                    {remembered.accuracyM !== null && <small>GPS accuracy ±{Math.round(remembered.accuracyM)}m, so treat this as a rough guide.</small>}
+                  </dd>
+                </div>
+              )}
+            </dl>
           </div>
         ) : (
           <>
@@ -280,20 +312,20 @@ export default function StudentCheckIn() {
               <div className="signal-copy">
                 <strong>{title}</strong>
                 <small>{detail}</small>
-                {trend === "closer" && <small className="signal-trend closer">&#9650; Getting closer</small>}
-                {trend === "away" && <small className="signal-trend away">&#9660; Moving away</small>}
+                {trend === "closer" && <small className="signal-trend closer"><ArrowUp size={13} /> Getting closer</small>}
+                {trend === "away" && <small className="signal-trend away"><ArrowDown size={13} /> Moving away</small>}
                 {gps && <small className="signal-gps">{gps}</small>}
                 {signalError && <small>{signalError}</small>}
               </div>
             </div>
-            {!signalOn && (
+            {!signalOn && validToken && (
               <button type="button" className="outline-button signal-start" onClick={() => { setSignalPaused(false); setSignalOn(true); }}>
                 <MapPin size={15} /> Check my signal
               </button>
             )}
             <form onSubmit={submit} className="student-form">
-              <label>Full name<input required minLength={2} maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" /></label>
-              <label>Matric number<input required minLength={3} maxLength={40} value={matric} onChange={(event) => setMatric(event.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
+              <label>Full name<input required minLength={2} maxLength={120} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your full name" /></label>
+              <label>Matric number<input required minLength={3} maxLength={40} autoCapitalize="characters" value={matric} onChange={(event) => setMatric(event.target.value)} placeholder="e.g. 2021/CSC/014" /></label>
               <div className="student-location-note"><MapPin size={17} /><span><strong>Your location, briefly</strong><small>Your location is read while this page is open so you can see your signal and so check-in is quick. Nothing is saved until you submit, and you are not tracked after you check in.</small></span></div>
               {status === "error" && <p className="student-error" role="alert">{message}</p>}
               <button className="primary-button student-submit" disabled={status === "locating" || !validToken}>
