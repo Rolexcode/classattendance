@@ -41,6 +41,7 @@ export default function StudentCheckIn() {
   const [signalError, setSignalError] = useState("");
   const [signalPaused, setSignalPaused] = useState(false);
   const [trend, setTrend] = useState<"closer" | "away" | null>(null);
+  const [checkInDetails, setCheckInDetails] = useState<{ distanceM: number; accuracyM: number } | null>(null);
   const inFlight = useRef(false);
   const lastCheckAt = useRef(0);
   const lastCheckedFix = useRef<{ lat: number; lon: number } | null>(null);
@@ -180,6 +181,10 @@ export default function StudentCheckIn() {
         setStatus("already");
         setMessage(`You already checked in for this session at ${when}. You don't need to do it again.`);
       } else {
+        // Once attendance is recorded the student has already passed the location
+        // check, so showing how far they were from the lecturer is safe. The GPS
+        // accuracy is shown with it because the distance is only as good as that.
+        setCheckInDetails({ distanceM: result.attendance.distanceMetres, accuracyM: position.coords.accuracy });
         setStatus("success");
         setMessage("Your attendance has been recorded successfully.");
       }
@@ -259,6 +264,12 @@ export default function StudentCheckIn() {
             <p>{message}</p>
             <small><strong>{name.trim()}</strong></small>
             <small>{matric.trim().toUpperCase()}</small>
+            {status === "success" && checkInDetails && (
+              <>
+                <small className="checkin-distance">Distance from lecturer: about {Math.round(checkInDetails.distanceM)}m</small>
+                <small className="checkin-distance-note">Your GPS accuracy was ±{Math.round(checkInDetails.accuracyM)}m, so treat this as a rough guide.</small>
+              </>
+            )}
           </div>
         ) : (
           <>
