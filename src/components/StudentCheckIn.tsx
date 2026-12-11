@@ -6,6 +6,22 @@ import { getDeviceKey } from "../lib/deviceKey";
 import { getBestLocation } from "../lib/location";
 import { useLiveLocation } from "../lib/useLiveLocation";
 
+// How often the signal asks the server. It checks soon after the phone has moved
+// a few metres, and only occasionally when it has not, so a full class stays
+// well inside the free plan. It stops after a few minutes.
+const MIN_GAP_MS = 3000;
+const IDLE_GAP_MS = 8000;
+const MOVE_TRIGGER_M = 5;
+const SIGNAL_BUDGET_MS = 4 * 60_000;
+
+function metresBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const toRadians = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = toRadians(b.lat - a.lat);
+  const dLon = toRadians(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRadians(a.lat)) * Math.cos(toRadians(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6_371_000 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
 function gpsStrength(accuracyM: number | null): string {
   if (accuracyM === null) return "";
   const rounded = Math.round(accuracyM);
@@ -24,6 +40,14 @@ export default function StudentCheckIn() {
   const [proximity, setProximity] = useState<ProximityResult | null>(null);
   const [signalError, setSignalError] = useState("");
   const [signalPaused, setSignalPaused] = useState(false);
+  const [trend, setTrend] = useState<"closer" | "away" | null>(null);
+  const [checkInDetails, setCheckInDetails] = useState<{ distanceM: number; accuracyM: number } | null>(null);
+  const inFlight = useRef(false);
+  const lastCheckAt = useRef(0);
+  const lastCheckedFix = useRef<{ lat: number; lon: number } | null>(null);
+  const signalStartedAt = useRef(0);
+  const barHistory = useRef<number[]>([]);
+  const checkRef = useRef<() => void>(() => undefined);
   const submitting = useRef(false);
   const token = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
   const validToken = /^[a-f0-9]{64}$/i.test(token);
@@ -42,46 +66,77 @@ export default function StudentCheckIn() {
     return () => { cancelled = true; };
   }, []);
 
-  // While the signal is on, ask the server how close the latest reading is.
+  // Start a fresh signal session whenever the signal is switched on.
   useEffect(() => {
-    if (!signalOn || !live.hasFix || !validToken || status === "success" || status === "already") return;
-    let stopped = false;
-    const run = async () => {
-      const fix = live.latestRef.current;
-      if (!fix || stopped) return;
-      try {
-        const result = await checkProximity({
-          token,
-          latitude: fix.coords.latitude,
-          longitude: fix.coords.longitude,
-          accuracyM: fix.coords.accuracy,
-          deviceKey: getDeviceKey(),
-        });
-        if (!stopped) {
-          setProximity(result);
-          setSignalError("");
+    if (!signalOn) return;
+    signalStartedAt.current = Date.now();
+    lastCheckAt.current = 0;
+    lastCheckedFix.current = null;
+    barHistory.current = [];
+    setTrend(null);
+    setProximity(null);
+  }, [signalOn]);
+
+  // Decide whether to ask the server now. This runs on every GPS reading and on
+  // a short local timer, but only sends a request when the phone has moved or
+  // enough time has passed.
+  checkRef.current = () => {
+    if (!signalOn || !validToken || status === "success" || status === "already") return;
+    if (inFlight.current || document.visibilityState !== "visible") return;
+    const fix = live.latestRef.current;
+    if (!fix) return;
+
+    const now = Date.now();
+    if (now - signalStartedAt.current > SIGNAL_BUDGET_MS) {
+      setSignalPaused(true);
+      setSignalOn(false);
+      return;
+    }
+    const since = now - lastCheckAt.current;
+    if (since < MIN_GAP_MS) return;
+    const here = { lat: fix.coords.latitude, lon: fix.coords.longitude };
+    const moved = lastCheckedFix.current ? metresBetween(lastCheckedFix.current, here) : Infinity;
+    // GPS wobbles by a few metres even when you stand still, so the movement
+    // needed to trigger a check grows with the reported accuracy.
+    const moveNeeded = Math.max(MOVE_TRIGGER_M, fix.coords.accuracy * 0.5);
+    if (moved < moveNeeded && since < IDLE_GAP_MS) return;
+
+    inFlight.current = true;
+    lastCheckAt.current = now;
+    lastCheckedFix.current = here;
+    checkProximity({
+      token,
+      latitude: fix.coords.latitude,
+      longitude: fix.coords.longitude,
+      accuracyM: fix.coords.accuracy,
+      deviceKey: getDeviceKey(),
+    })
+      .then((result) => {
+        setProximity(result);
+        setSignalError("");
+        // The arrow only appears when the signal level has moved the same way
+        // across the last readings. It adds nothing the bars do not already say.
+        if (result.state === "measured") {
+          barHistory.current = [...barHistory.current, result.bars].slice(-3);
+          const [first, middle, last] = barHistory.current;
+          if (barHistory.current.length === 3 && last > first && last >= middle) setTrend("closer");
+          else if (barHistory.current.length === 3 && last < first && last <= middle) setTrend("away");
+          else setTrend(null);
+        } else {
+          barHistory.current = [];
+          setTrend(null);
         }
-      } catch {
-        if (!stopped) setSignalError("Can't update your signal right now. Check your internet connection.");
-      }
-    };
-    void run();
-    // Check every few seconds, and pause after five minutes to save battery and
-    // data. The student can tap to resume, and can still submit while paused.
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      if (Date.now() - startedAt > 5 * 60_000) {
-        setSignalPaused(true);
-        setSignalOn(false);
-        return;
-      }
-      if (document.visibilityState === "visible") void run();
-    }, 6000);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
-  }, [signalOn, live.hasFix, validToken, token, status, live.latestRef]);
+      })
+      .catch(() => setSignalError("Can't update your signal right now. Check your internet connection."))
+      .finally(() => { inFlight.current = false; });
+  };
+
+  useEffect(() => { checkRef.current(); }, [live.fixCount]);
+  useEffect(() => {
+    if (!signalOn) return;
+    const timer = window.setInterval(() => checkRef.current(), 1500);
+    return () => window.clearInterval(timer);
+  }, [signalOn]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -126,6 +181,10 @@ export default function StudentCheckIn() {
         setStatus("already");
         setMessage(`You already checked in for this session at ${when}. You don't need to do it again.`);
       } else {
+        // Once attendance is recorded the student has already passed the location
+        // check, so showing how far they were from the lecturer is safe. The GPS
+        // accuracy is shown with it because the distance is only as good as that.
+        setCheckInDetails({ distanceM: result.attendance.distanceMetres, accuracyM: position.coords.accuracy });
         setStatus("success");
         setMessage("Your attendance has been recorded successfully.");
       }
@@ -205,6 +264,12 @@ export default function StudentCheckIn() {
             <p>{message}</p>
             <small><strong>{name.trim()}</strong></small>
             <small>{matric.trim().toUpperCase()}</small>
+            {status === "success" && checkInDetails && (
+              <>
+                <small className="checkin-distance">Distance from lecturer: about {Math.round(checkInDetails.distanceM)}m</small>
+                <small className="checkin-distance-note">Your GPS accuracy was ±{Math.round(checkInDetails.accuracyM)}m, so treat this as a rough guide.</small>
+              </>
+            )}
           </div>
         ) : (
           <>
@@ -215,6 +280,8 @@ export default function StudentCheckIn() {
               <div className="signal-copy">
                 <strong>{title}</strong>
                 <small>{detail}</small>
+                {trend === "closer" && <small className="signal-trend closer">&#9650; Getting closer</small>}
+                {trend === "away" && <small className="signal-trend away">&#9660; Moving away</small>}
                 {gps && <small className="signal-gps">{gps}</small>}
                 {signalError && <small>{signalError}</small>}
               </div>

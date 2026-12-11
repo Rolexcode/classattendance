@@ -26,19 +26,19 @@ function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number
 // Best-effort limiter kept in memory. It slows down repeated probing from one
 // device or network; it is not a hard guarantee because several copies of this
 // function can run at once.
-const recentHits = new Map<string, number[]>();
+const recentHits = new Map<string, { times: number[]; windowMs: number }>();
 function withinLimit(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
-  const hits = (recentHits.get(key) ?? []).filter((time) => now - time < windowMs);
+  const hits = (recentHits.get(key)?.times ?? []).filter((time) => now - time < windowMs);
   if (hits.length >= limit) {
-    recentHits.set(key, hits);
+    recentHits.set(key, { times: hits, windowMs });
     return false;
   }
   hits.push(now);
-  recentHits.set(key, hits);
+  recentHits.set(key, { times: hits, windowMs });
   if (recentHits.size > 5000) {
-    for (const [storedKey, times] of recentHits) {
-      if (times.every((time) => now - time >= windowMs)) recentHits.delete(storedKey);
+    for (const [storedKey, entry] of recentHits) {
+      if (entry.times.every((time) => now - time >= entry.windowMs)) recentHits.delete(storedKey);
     }
   }
   return true;
@@ -131,9 +131,15 @@ Deno.serve(async (request) => {
       "unknown";
     const deviceHash = await sha256(`${session.id}:device:${deviceKey}`);
     const ipHash = await sha256(`${session.id}:ip:${ip}`);
-    // A student polling every few seconds stays well under these limits. The
-    // network limit is high because many students can share one mobile IP.
-    if (!withinLimit(`d:${deviceHash}`, 40, 60_000) || !withinLimit(`i:${ipHash}`, 3000, 60_000)) {
+    // The page checks at most about once every 3 seconds and stops after four
+    // minutes, so an honest phone stays far below these limits. The per-device
+    // hourly cap stops one phone from probing endlessly. The network limit is
+    // high because many students can share one mobile IP.
+    if (
+      !withinLimit(`d:${deviceHash}`, 30, 60_000) ||
+      !withinLimit(`dh:${deviceHash}`, 250, 3_600_000) ||
+      !withinLimit(`i:${ipHash}`, 3000, 60_000)
+    ) {
       return jsonResponse({ error: "Too many location checks. Wait a moment and try again." }, 429);
     }
 
