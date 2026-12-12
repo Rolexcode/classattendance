@@ -56,6 +56,7 @@
 }
 
 .signal-copy strong { font-size: 15px; color: #172033; }
+.signal-copy .signal-distance { font-size: 17px; font-weight: 700; line-height: 1.3; color: #172033; }
 .signal-copy small { font-size: 12px; line-height: 1.45; color: #5b6778; }
 .signal-copy .signal-gps { color: #7b8798; }
 
