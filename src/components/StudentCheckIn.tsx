@@ -32,6 +32,19 @@ function gpsStrength(accuracyM: number | null): string {
   return `GPS signal: very weak (±${rounded}m)`;
 }
 
+const stepsFor = (metres: number) => Math.max(1, Math.round(metres / 0.75));
+
+function distancePhrase(metres: number): string {
+  if (metres < 5) return "Less than 5 m from your lecturer";
+  return `About ${metres} m from your lecturer`;
+}
+
+function stepsPhrase(metres: number): string {
+  if (metres < 5) return "just a few steps";
+  const steps = stepsFor(metres);
+  return `about ${steps} step${steps === 1 ? "" : "s"}`;
+}
+
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function readToken(): string {
@@ -232,6 +245,7 @@ export default function StudentCheckIn() {
   let bars = 0;
   let level: "good" | "ok" | "bad" = "bad";
   let searching = false;
+  let distanceLine = "";
   let title = signalPaused ? "Signal paused" : "Check your signal";
   let detail = signalPaused
     ? "It pauses after a few minutes to save battery and data. Tap below to check again."
@@ -256,6 +270,12 @@ export default function StudentCheckIn() {
       level = proximity.bars >= 3 ? "good" : proximity.bars === 2 ? "ok" : "bad";
       title = proximity.label || (proximity.state === "waiting" ? "Waiting for your lecturer" : proximity.state === "ended" ? "Session ended" : "Can't check yet");
       detail = proximity.message;
+      if (proximity.state === "measured" && typeof proximity.distanceM === "number") {
+        distanceLine = `${distancePhrase(proximity.distanceM)} (${stepsPhrase(proximity.distanceM)})`;
+        if (proximity.moveCloserM && proximity.moveCloserM > 0) {
+          detail = `Move about ${proximity.moveCloserM} m closer (${stepsPhrase(proximity.moveCloserM)}), then check in.`;
+        }
+      }
     }
   }
   const gps = signalOn && live.hasFix ? gpsStrength(live.accuracyM) : "";
@@ -296,8 +316,8 @@ export default function StudentCheckIn() {
                 <div>
                   <dt>Distance from lecturer</dt>
                   <dd>
-                    About {Math.round(remembered.distanceM)}m
-                    {remembered.accuracyM !== null && <small>GPS accuracy ±{Math.round(remembered.accuracyM)}m, so treat this as a rough guide.</small>}
+                    {remembered.distanceM < 5 ? "Less than 5 m" : `About ${Math.round(remembered.distanceM)} m`} ({stepsPhrase(remembered.distanceM)})
+                    {remembered.accuracyM !== null && <small>GPS accuracy ±{Math.round(remembered.accuracyM)} m, so treat this as a rough guide.</small>}
                   </dd>
                 </div>
               )}
@@ -311,6 +331,7 @@ export default function StudentCheckIn() {
               </div>
               <div className="signal-copy">
                 <strong>{title}</strong>
+                {distanceLine && <span className="signal-distance">{distanceLine}</span>}
                 <small>{detail}</small>
                 {trend === "closer" && <small className="signal-trend closer"><ArrowUp size={13} /> Getting closer</small>}
                 {trend === "away" && <small className="signal-trend away"><ArrowDown size={13} /> Moving away</small>}
