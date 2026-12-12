@@ -115,3 +115,36 @@ export function createQrToken(): string {
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
+
+/**
+ * The caller's IP address. Cloudflare sets cf-connecting-ip and x-real-ip in
+ * front of Supabase and overwrites any value a client sends, whereas the first
+ * x-forwarded-for entry is whatever the client chose to put there.
+ */
+export function clientIp(request: Request): string {
+  const trusted = request.headers.get("cf-connecting-ip") ?? request.headers.get("x-real-ip");
+  if (trusted?.trim()) return trusted.trim();
+  const forwarded = (request.headers.get("x-forwarded-for") ?? "").split(",").map((part) => part.trim()).filter(Boolean);
+  return forwarded.at(-1) ?? "unknown";
+}
+
+export function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const earthRadius = 6_371_000;
+  const toRadians = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = toRadians(lat2 - lat1);
+  const dLon = toRadians(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) *
+    Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+type CourseEmbed = { course_code?: string | null; title?: string | null } | null;
+
+/** Course details a student may see once they hold a valid session QR. */
+export function publicCourse(embed: CourseEmbed | CourseEmbed[] | undefined) {
+  const course = Array.isArray(embed) ? embed[0] : embed;
+  if (!course) return null;
+  return { code: course.course_code ?? "", title: course.title ?? "" };
+}

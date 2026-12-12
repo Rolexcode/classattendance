@@ -75,7 +75,7 @@ Deno.serve(async (request) => {
         return reply({ error: "Choose a valid review status." }, 400);
       }
       const { data, error } = await db.from("lecturer_profiles")
-        .update({ verification_status: status }).eq("id", id)
+        .update({ verification_status: status, reviewed_at: new Date().toISOString(), reviewed_by: authData.user.id }).eq("id", id)
         .select("id, verification_status").maybeSingle();
       if (error) {
         console.error("Admin lecturer review failed:", error);

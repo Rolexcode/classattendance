@@ -2,7 +2,7 @@
 
 ## Recommended prototype setup
 
-- **Frontend:** Cloudflare Pages (Git-connected deployment).
+- **Frontend:** Vercel (Git-connected deployment; Cloudflare Pages was evaluated).
 - **Database:** Supabase PostgreSQL Free for development and controlled pilots.
 - **Trusted server operations:** Supabase Edge Functions.
 - **Repository:** GitHub, with SQL migrations committed alongside the application.

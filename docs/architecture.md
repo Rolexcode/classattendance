@@ -48,7 +48,7 @@ Do not store continuous location history. Capture location only at activation/ch
 ## 4. Initial technology direction
 
 ### Frontend and hosting
-React + TypeScript + Vite, deployed to Cloudflare Pages.
+React + TypeScript + Vite, deployed to Vercel.
 
 Why: fast static delivery, straightforward Git-based deployment, and a free tier suitable for development and early pilots. The frontend should remain portable and not depend on Cloudflare-specific browser APIs.
 
@@ -67,7 +67,7 @@ Supabase Edge Functions are the initial candidate. Keep the domain logic separat
 Free tiers are for development and controlled pilots, not a production uptime guarantee.
 
 - Supabase Free currently includes a 500 MB database and 5 GB egress, but free projects may pause after one week of inactivity and do not include automatic backups.
-- Cloudflare Pages has a free plan, but its functions inherit Workers usage limits.
+- Vercel's Hobby plan is described as personal and non-commercial; check the plan before a university rollout.
 - Re-check provider limits and terms before a public university-wide launch.
 - Keep regular database exports/backups. Do not treat a free-tier database as the only copy of important institutional attendance records.
 
@@ -127,14 +127,16 @@ A separate student account table is not mandatory for the first release. Student
 - `activate-session` (authenticated): verifies lecturer approval and course ownership, validates reported GPS coordinates/accuracy, and transitions a scheduled session to active while recording that session's activation location.
 - `close-session` (authenticated): closes a scheduled or active session for its owning lecturer.
 - `rotate-session-qr` (authenticated): creates a replacement token and invalidates the previous QR.
-- `student-check-in` (public): resolves the token hash, checks active state and schedule window, validates student GPS accuracy, calculates Haversine distance server-side, applies database-backed rate limits, and inserts attendance. Database unique constraints reject duplicate matric numbers and device keys.
+- `student-check-in` (public): resolves the token hash, checks active state and schedule window, validates student GPS accuracy, calculates Haversine distance server-side, applies database-backed rate limits, and inserts attendance. Database unique constraints reject duplicate matric numbers and device keys. A repeat from the same device and matric is reported as the existing check-in. A check-in with exactly the same coordinates as another in the session is recorded but flagged, together with the earlier one, for the lecturer to review. The verification outcome is not returned to the student.
+- `proximity-check` (public): returns a coarse signal level (0–4 bars) for a location reading against an active session, plus the course code and title. It never returns the exact distance or the lecturer's position and saves nothing.
+- Client IPs for rate limiting are read from `cf-connecting-ip` / `x-real-ip`, which Cloudflare sets in front of Supabase; the first `x-forwarded-for` entry is client-controlled.
 
-The raw QR token is intentionally not stored in the database. The lecturer browser retains it in tab session storage after creation. If unavailable, rotating the QR invalidates previously printed/shared copies.
+The raw QR token is intentionally not stored in the database. The lecturer browser keeps it in local storage until the session ends. If unavailable, rotating the QR invalidates previously printed/shared copies.
 
 ## 11. Operational deployment
 
-1. Apply `supabase/migrations/0003_secure_attendance_lifecycle.sql` in the linked Supabase project.
-2. Deploy `create-session`, `activate-session`, `close-session`, `rotate-session-qr`, and `student-check-in` with the Supabase CLI.
+1. Apply every migration in `supabase/migrations` in order (`supabase db push`).
+2. Deploy all Edge Functions in `supabase/functions` with the Supabase CLI.
 3. Keep `SUPABASE_SERVICE_ROLE_KEY` exclusively in the Edge Function environment; never put it in a `VITE_*` variable.
 4. Test on HTTPS. Browser geolocation is generally unavailable on insecure origins other than localhost.
 

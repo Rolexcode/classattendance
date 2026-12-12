@@ -27,6 +27,11 @@ Review the migration list in the Supabase dashboard after pushing. The migration
 - `0003_secure_attendance_lifecycle.sql`
 - `0004_lecturer_profile_self_edit.sql`
 - `0005_atomic_checkin_and_attempt_retention.sql`
+- `0006_align_schema_with_app.sql`
+- `0007_attendance_counts.sql`
+- `0008_expire_stale_sessions.sql`
+- `0009_fix_check_in_function.sql`
+- `0010_harden_and_flag_checkins.sql` (also schedules session expiry and attempt cleanup with `pg_cron` when available)
 
 Do not manually paste a migration into the SQL editor if the CLI has already applied it.
 

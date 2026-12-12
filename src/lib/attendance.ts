@@ -81,31 +81,6 @@ export async function rotateAttendanceQr(
   return invoke("rotate-session-qr", { sessionId });
 }
 
-export type StudentCheckInInput = {
-  token: string;
-  name: string;
-  matric: string;
-  latitude: number;
-  longitude: number;
-  accuracyM: number;
-  deviceKey: string;
-};
-
-export async function submitStudentCheckIn(
-  input: StudentCheckInInput,
-): Promise<{
-  success: true;
-  alreadyCheckedIn?: boolean;
-  attendance: {
-    id: string;
-    submittedAt: string;
-    verificationStatus: "accepted" | "flagged";
-    distanceMetres: number;
-  };
-}> {
-  return invoke("student-check-in", input as unknown as Record<string, unknown>);
-}
-
 export type AttendanceRecordRow = {
   id: string;
   session_id: string;
@@ -122,15 +97,27 @@ export type AttendanceListRow = {
   matric_number: string;
   submitted_at: string;
   verification_status: "accepted" | "flagged";
+  distance_from_lecturer_m: number | null;
+  student_accuracy_m: number | null;
+  flag_reasons: string[] | null;
 };
 
-const LIST_COLUMNS = "id, student_name, matric_number, submitted_at, verification_status";
+const LIST_COLUMNS =
+  "id, student_name, matric_number, submitted_at, verification_status, distance_from_lecturer_m, student_accuracy_m, flag_reasons";
+
+const FLAG_LABELS: Record<string, string> = {
+  identical_location: "Same exact location as another check-in",
+};
+
+export function describeFlags(reasons: string[] | null | undefined): string {
+  return (reasons ?? []).map((reason) => FLAG_LABELS[reason] ?? reason).join("; ");
+}
 
 // Check-ins for one session, one page at a time. Row Level Security limits this
 // to the signed-in lecturer's own sessions.
 export async function listSessionAttendance(
   sessionId: string,
-  options: { page: number; pageSize: number; search: string },
+  options: { page: number; pageSize: number; search: string; flaggedOnly?: boolean },
 ): Promise<{ rows: AttendanceListRow[]; total: number }> {
   const from = options.page * options.pageSize;
   let query = supabase
@@ -144,6 +131,7 @@ export async function listSessionAttendance(
   // Characters that have a meaning inside a PostgREST filter are removed.
   const term = options.search.replace(/[,()%*\\]/g, " ").trim();
   if (term) query = query.or(`student_name.ilike.%${term}%,matric_number.ilike.%${term}%`);
+  if (options.flaggedOnly) query = query.eq("verification_status", "flagged");
 
   const { data, error, count } = await query;
   if (error) throw error;
@@ -171,13 +159,15 @@ export async function fetchAllSessionAttendance(sessionId: string): Promise<Atte
   return all;
 }
 
-// Number of check-ins per session, counted by the database.
-export async function getAttendanceCounts(): Promise<Map<string, number>> {
+export type SessionCounts = { present: number; flagged: number };
+
+// Check-ins and flagged check-ins per session, counted by the database.
+export async function getAttendanceCounts(): Promise<Map<string, SessionCounts>> {
   const { data, error } = await supabase.rpc("lecturer_attendance_counts");
   if (error) throw error;
-  const counts = new Map<string, number>();
-  for (const row of (data ?? []) as { session_id: string; present_count: number | string }[]) {
-    counts.set(row.session_id, Number(row.present_count));
+  const counts = new Map<string, SessionCounts>();
+  for (const row of (data ?? []) as { session_id: string; present_count: number | string; flagged_count?: number | string | null }[]) {
+    counts.set(row.session_id, { present: Number(row.present_count), flagged: Number(row.flagged_count ?? 0) });
   }
   return counts;
 }
@@ -199,26 +189,4 @@ export async function listRecentAttendance(limit: number): Promise<AttendanceRec
 export async function expireStaleSessions(): Promise<void> {
   const { error } = await supabase.rpc("expire_stale_sessions");
   if (error) console.warn("Could not close timed-out sessions:", error.message);
-}
-
-export type ProximityResult = {
-  state: "measured" | "weak_gps" | "waiting" | "ended" | "invalid";
-  bars: number;
-  canSubmit: boolean;
-  label: string;
-  message: string;
-  accuracyM?: number;
-  maxAccuracyM?: number;
-};
-
-// Asks the server how close this reading is to the lecturer. The answer is a
-// signal level only; the exact distance and the lecturer's position stay private.
-export async function checkProximity(input: {
-  token: string;
-  latitude: number;
-  longitude: number;
-  accuracyM: number;
-  deviceKey: string;
-}): Promise<ProximityResult> {
-  return invoke("proximity-check", input as unknown as Record<string, unknown>);
 }
