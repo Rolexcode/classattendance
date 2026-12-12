@@ -6,6 +6,7 @@ import {
   isFiniteNumber,
   jsonResponse,
   publicCourse,
+  roundToFive,
   sha256,
 } from "../_shared/http.ts";
 
@@ -161,7 +162,9 @@ Deno.serve(async (request) => {
       attendance: {
         id: record.id,
         submittedAt: record.submitted_at,
-        distanceMetres: record.distance_from_lecturer_m,
+        distanceMetres: typeof record.distance_from_lecturer_m === "number"
+          ? roundToFive(record.distance_from_lecturer_m)
+          : null,
       },
     }, alreadyCheckedIn ? 200 : 201);
   } catch (error) {

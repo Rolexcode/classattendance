@@ -6,13 +6,13 @@ import {
   isFiniteNumber,
   jsonResponse,
   publicCourse,
+  roundToFive,
   sha256,
 } from "../_shared/http.ts";
 
 // Live "how close am I?" signal for the student check-in screen. It never saves
-// anything. It answers with a coarse signal level, never the exact distance or
-// the lecturer's position, so the check cannot be used to map the lecturer's
-// location precisely.
+// anything. It answers with a signal level and the distance rounded to the
+// nearest 5 metres, never the lecturer's coordinates.
 
 // Best-effort limiter kept in memory. It slows down repeated probing from one
 // device or network; it is not a hard guarantee because several copies of this
@@ -185,6 +185,9 @@ Deno.serve(async (request) => {
       message,
       accuracyM: Math.round(accuracyM),
       maxAccuracyM: maxAccuracy,
+      distanceM: roundToFive(distance),
+      radiusM: radius,
+      moveCloserM: distance > radius ? Math.max(5, Math.ceil((distance - radius) / 5) * 5) : 0,
       ...sessionInfo(session),
     });
   } catch (error) {

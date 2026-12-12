@@ -1,0 +1,12 @@
+/* Lecturer workspace: activation location quality and layout fixes for the QR and list modals. */
+.anchor-quality{display:flex;gap:9px;align-items:flex-start;margin-top:12px;padding:11px 12px;border-radius:9px;border:1px solid}
+.anchor-quality svg{flex:none;margin-top:1px}
+.anchor-quality span{display:grid;gap:3px}
+.anchor-quality strong{font-size:12px}
+.anchor-quality small{font-size:11px;line-height:1.45;color:#5b6778}
+.anchor-quality.good{background:#ecfdf3;border-color:#abefc6;color:#05603a}
+.anchor-quality.ok{background:#fffaeb;border-color:#fedf89;color:#93370d}
+.anchor-quality.weak{background:#fef3f2;border-color:#fecdca;color:#b42318}
+.qr-modal .qr-actions{flex-wrap:wrap}
+.qr-modal .qr-actions>*{flex:1 1 auto}
+.modal .flag-filter{display:inline-flex;flex-direction:row;margin:0}

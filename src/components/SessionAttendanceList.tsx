@@ -128,9 +128,9 @@ export default function SessionAttendanceList({
           {status === "Active" ? " · updates every 15 seconds" : ""}
         </p>
         <p className="flag-explainer">
-          Distance is measured from where you activated the session. A flagged check-in was still recorded:
-          it shares the exact same GPS reading as another student, which usually means one phone checking in
-          for several people or a fake-location app.
+          Distance is measured from where you activated the session. A flagged check-in was still recorded;
+          the reason is shown under it (for example the same GPS reading as another student, a location that
+          looks typed in, or a matric number that someone else also tried). It is a prompt to check, not proof.
         </p>
 
         <div className="toolbar" style={{ margin: "0 0 14px", flexWrap: "wrap" }}>

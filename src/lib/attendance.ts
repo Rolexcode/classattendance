@@ -9,6 +9,7 @@ export type AttendanceSessionRow = {
   allowed_radius_m: number;
   activated_at: string | null;
   created_at: string;
+  lecturer_accuracy_m?: number | null;
 };
 
 export type AttendanceSessionInput = {
@@ -49,7 +50,7 @@ async function invoke<T>(functionName: string, body: Record<string, unknown>): P
 export async function listLecturerSessions(): Promise<AttendanceSessionRow[]> {
   const { data, error } = await supabase
     .from("attendance_sessions")
-    .select("id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, activated_at, created_at")
+    .select("id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, activated_at, created_at, lecturer_accuracy_m")
     .order("created_at", { ascending: false });
 
   if (error) throw error;
@@ -65,8 +66,9 @@ export async function createAttendanceSession(
 export async function activateAttendanceSession(
   sessionId: string,
   location: { latitude: number; longitude: number; accuracyM: number },
+  options: { recapture?: boolean } = {},
 ): Promise<{ session: Partial<AttendanceSessionRow> & { id: string; status: "active" } }> {
-  return invoke("activate-session", { sessionId, ...location });
+  return invoke("activate-session", { sessionId, ...location, recapture: options.recapture === true });
 }
 
 export async function closeAttendanceSession(
@@ -107,6 +109,8 @@ const LIST_COLUMNS =
 
 const FLAG_LABELS: Record<string, string> = {
   identical_location: "Same exact location as another check-in",
+  typed_location: "Location looks typed in, not from a phone's GPS",
+  matric_contested: "Someone on another phone also tried this matric number",
 };
 
 export function describeFlags(reasons: string[] | null | undefined): string {

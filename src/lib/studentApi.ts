@@ -72,6 +72,9 @@ export type ProximityResult = {
   message: string;
   accuracyM?: number;
   maxAccuracyM?: number;
+  distanceM?: number;
+  radiusM?: number;
+  moveCloserM?: number;
   course?: SessionCourse;
   scheduledStart?: string;
   scheduledEnd?: string;
@@ -96,7 +99,7 @@ export type CheckInResult = {
   attendance: {
     id: string;
     submittedAt: string;
-    distanceMetres: number;
+    distanceMetres: number | null;
   };
 };
 
