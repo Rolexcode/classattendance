@@ -32,6 +32,7 @@ import {
   ShieldCheck, Users, X, Zap
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
+import "./lecturer.css";
 
 type VisibleDiagnostic = {
   operation: string;
@@ -63,6 +64,7 @@ type AttendanceSession = {
   radius: number;
   scheduledStart: string;
   scheduledEnd: string;
+  anchorAccuracy: number | null;
   qrToken?: string;
 };
 
@@ -96,7 +98,14 @@ function mapSession(row: AttendanceSessionRow): AttendanceSession {
     radius: row.allowed_radius_m,
     scheduledStart: row.scheduled_start,
     scheduledEnd: row.scheduled_end,
+    anchorAccuracy: typeof row.lecturer_accuracy_m === "number" ? row.lecturer_accuracy_m : null,
   };
+}
+
+function anchorQuality(accuracyM: number): { label: string; tone: "good" | "ok" | "weak" } {
+  if (accuracyM <= 15) return { label: "Good", tone: "good" };
+  if (accuracyM <= 30) return { label: "Okay", tone: "ok" };
+  return { label: "Rough", tone: "weak" };
 }
 
 function localDateValue(date = new Date()): string {
@@ -445,7 +454,7 @@ function App() {
     }
   }
 
-  async function activateSession() {
+  async function activateSession(recapture = false) {
     if (!selectedSession) return;
     setActivating(true);
     try {
@@ -459,11 +468,12 @@ function App() {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         accuracyM: position.coords.accuracy,
-      });
-      const updated = { ...selectedSession, status: "Active" as const };
+      }, { recapture });
+      const accuracy = Math.round(position.coords.accuracy);
+      const updated = { ...selectedSession, status: "Active" as const, anchorAccuracy: position.coords.accuracy };
       setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
       setSelectedSession(updated);
-      notify(`Session activated. Location accuracy ±${Math.round(position.coords.accuracy)}m.`);
+      notify(`${recapture ? "Location updated" : "Attendance is open"}. Your location is accurate to about ${accuracy} m (${anchorQuality(accuracy).label.toLowerCase()}).`);
     } catch (error) {
       const geoCode = (error as GeolocationPositionError | null)?.code;
       const message = geoCode === 1
@@ -710,12 +720,28 @@ function App() {
                 : <p className="qr-unavailable">The QR code is not saved on this device. Tap Generate replacement QR to show it again. The old QR will stop working.</p>}
           </div>
           {qrSessionLive && qrToken && <div className="session-share-link"><span>Secure student check-in link ready</span><button className="icon-button" onClick={() => { navigator.clipboard?.writeText(`${window.location.origin}/check-in/${qrToken}`); notify("Secure check-in link copied"); }}><Copy size={16} /></button></div>}
+          {selectedSession.status === "Active" && selectedSession.anchorAccuracy !== null && (() => {
+            const accuracy = Math.round(selectedSession.anchorAccuracy);
+            const quality = anchorQuality(accuracy);
+            return (
+              <div className={`anchor-quality ${quality.tone}`} role="status">
+                <MapPin size={16} />
+                <span>
+                  <strong>Your location: {quality.label} (about ±{accuracy} m)</strong>
+                  <small>{quality.tone === "weak"
+                    ? "This reading is rough, so students near the edge may be turned away. Stand near a window or doorway and tap Recapture location."
+                    : "Students are measured from where you were standing when you activated. If you move to another room, tap Recapture location."}</small>
+                </span>
+              </div>
+            );
+          })()}
           <div className="qr-actions">
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => window.print()}><Download size={16} /> Print QR</button>}
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(false)}><Download size={16} /> Download image</button>}
             {qrSessionLive && <button className="outline-button" disabled={!qrToken} onClick={() => void exportQrImage(true)}>Share image</button>}
             {!qrToken && qrSessionLive && <button className="outline-button" onClick={() => void replaceSessionQr()}>Generate replacement QR</button>}
-            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={activateSession}><MapPin size={16} />{activating ? (activationAccuracy !== null ? `Getting location... ±${activationAccuracy}m` : "Getting location...") : "Activate location"}</button>}
+            {selectedSession.status === "Scheduled" && <button className="primary-button" disabled={activating} onClick={() => void activateSession()}><MapPin size={16} />{activating ? (activationAccuracy !== null ? `Getting location... ±${activationAccuracy}m` : "Getting location...") : "Activate location"}</button>}
+            {selectedSession.status === "Active" && <button className="outline-button" disabled={activating} onClick={() => void activateSession(true)}><MapPin size={16} />{activating ? (activationAccuracy !== null ? `Getting location... ±${activationAccuracy}m` : "Getting location...") : "Recapture location"}</button>}
             {selectedSession.status === "Active" && <button className="primary-button" onClick={() => void closeSession()}>Close attendance</button>}
             {selectedSession.status === "Completed" && <span className="status-tag completed">Session closed</span>}
             {selectedSession.status === "Expired" && <span className="status-tag completed">Session expired</span>}
