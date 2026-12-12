@@ -140,6 +140,11 @@ export function distanceInMetres(lat1: number, lon1: number, lat2: number, lon2:
   return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/** Distances shown to students are rounded to the nearest 5 metres. */
+export function roundToFive(metres: number): number {
+  return Math.round(metres / 5) * 5;
+}
+
 type CourseEmbed = { course_code?: string | null; title?: string | null } | null;
 
 /** Course details a student may see once they hold a valid session QR. */

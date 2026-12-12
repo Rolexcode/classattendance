@@ -60,8 +60,15 @@ Deno.serve(async (request) => {
     if (!course || course.lecturer_id !== auth.user.id) {
       return jsonResponse({ error: "You cannot activate another lecturer's session." }, 403);
     }
-    if (session.status !== "scheduled") {
-      return jsonResponse({ error: "Only a scheduled session can be activated." }, 409);
+    // A live session can have its centre point captured again, for example when
+    // the first reading was rough. Everything else about the session stays.
+    const recapture = body.recapture === true;
+    if (recapture ? session.status !== "active" : session.status !== "scheduled") {
+      return jsonResponse({
+        error: recapture
+          ? "Only a live session can have its location captured again."
+          : "Only a scheduled session can be activated.",
+      }, 409);
     }
     const maxAccuracy = Math.min(100, Math.max(30, session.allowed_radius_m));
     if (accuracyM > maxAccuracy) {
@@ -75,18 +82,17 @@ Deno.serve(async (request) => {
     }
 
     const capturedAt = new Date().toISOString();
+    const location = {
+      lecturer_latitude: latitude,
+      lecturer_longitude: longitude,
+      lecturer_accuracy_m: accuracyM,
+      location_captured_at: capturedAt,
+    };
     const { data: updated, error: updateError } = await auth.admin
       .from("attendance_sessions")
-      .update({
-        status: "active",
-        activated_at: capturedAt,
-        lecturer_latitude: latitude,
-        lecturer_longitude: longitude,
-        lecturer_accuracy_m: accuracyM,
-        location_captured_at: capturedAt,
-      })
+      .update(recapture ? location : { ...location, status: "active", activated_at: capturedAt })
       .eq("id", session.id)
-      .eq("status", "scheduled")
+      .eq("status", recapture ? "active" : "scheduled")
       .select("id, status, activated_at, lecturer_accuracy_m, allowed_radius_m, scheduled_start, scheduled_end")
       .maybeSingle();
 
