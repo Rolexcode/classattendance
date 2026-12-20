@@ -5,7 +5,8 @@ import {
   handleOptions,
   isFiniteNumber,
   jsonResponse,
-  publicCourse,
+  lookupCourse,
+  type PublicCourse,
   roundToFive,
   sha256,
 } from "../_shared/http.ts";
@@ -43,13 +44,25 @@ type SessionRow = {
   lecturer_latitude: number | null;
   lecturer_longitude: number | null;
   allowed_radius_m: number;
-  course: { course_code: string | null; title: string | null } | null;
+  course_id: string;
+  course: PublicCourse;
 };
 
 // A whole class can have this page open at once, so the session row is reused
 // for a few seconds instead of being read from the database for every poll.
 const sessionCache = new Map<string, { at: number; row: SessionRow | null }>();
 const SESSION_CACHE_MS = 5000;
+const courseCache = new Map<string, { at: number; course: PublicCourse }>();
+const COURSE_CACHE_MS = 10 * 60_000;
+
+async function courseFor(admin: ReturnType<typeof createAdminClient>, courseId: string): Promise<PublicCourse> {
+  const cached = courseCache.get(courseId);
+  if (cached && Date.now() - cached.at < COURSE_CACHE_MS) return cached.course;
+  const course = await lookupCourse(admin, courseId);
+  if (course) courseCache.set(courseId, { at: Date.now(), course });
+  if (courseCache.size > 500) courseCache.clear();
+  return course;
+}
 
 function state(
   name: "measured" | "weak_gps" | "waiting" | "ended" | "invalid",
@@ -61,7 +74,7 @@ function state(
 
 function sessionInfo(session: SessionRow) {
   return {
-    course: publicCourse(session.course),
+    course: session.course,
     scheduledStart: session.scheduled_start,
     scheduledEnd: session.scheduled_end,
   };
@@ -97,11 +110,14 @@ Deno.serve(async (request) => {
       const admin = createAdminClient();
       const { data, error: sessionError } = await admin
         .from("attendance_sessions")
-        .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, allowed_radius_m, course:courses(course_code, title)")
+        .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, allowed_radius_m, course_id")
         .eq("qr_token_hash", tokenHash)
         .maybeSingle();
-      if (sessionError) return jsonResponse({ error: "We couldn't check this session." }, 500);
-      session = (data as unknown as SessionRow | null) ?? null;
+      if (sessionError) {
+        console.error("proximity-check session lookup failed", { code: sessionError.code, message: sessionError.message });
+        return jsonResponse({ error: "We couldn't check this session." }, 500);
+      }
+      session = data ? { ...(data as Omit<SessionRow, "course">), course: await courseFor(admin, data.course_id) } : null;
       sessionCache.set(tokenHash, { at: Date.now(), row: session });
       if (sessionCache.size > 500) {
         const cutoff = Date.now() - SESSION_CACHE_MS;
