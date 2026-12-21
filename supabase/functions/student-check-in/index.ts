@@ -5,7 +5,7 @@ import {
   handleOptions,
   isFiniteNumber,
   jsonResponse,
-  publicCourse,
+  lookupCourse,
   roundToFive,
   sha256,
 } from "../_shared/http.ts";
@@ -57,11 +57,14 @@ Deno.serve(async (request) => {
     const tokenHash = await sha256(body.token);
     const { data: session, error: sessionError } = await admin
       .from("attendance_sessions")
-      .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, allowed_radius_m, course:courses(course_code, title)")
+      .select("id, status, scheduled_start, scheduled_end, lecturer_latitude, lecturer_longitude, allowed_radius_m, course_id")
       .eq("qr_token_hash", tokenHash)
       .maybeSingle();
 
-    if (sessionError) return respond({ error: "We couldn't verify this attendance session." }, 500);
+    if (sessionError) {
+      console.error("student-check-in session lookup failed", { code: sessionError.code, message: sessionError.message });
+      return respond({ error: "We couldn't verify this attendance session. Please try again." }, 500);
+    }
     if (!session) return respond({ error: "This QR code is invalid or has been replaced.", code: "INVALID_QR" }, 404);
     if (session.status !== "active") {
       return session.status === "scheduled"
@@ -158,7 +161,7 @@ Deno.serve(async (request) => {
     return respond({
       success: true,
       alreadyCheckedIn,
-      course: publicCourse(session.course),
+      course: await lookupCourse(admin, session.course_id),
       attendance: {
         id: record.id,
         submittedAt: record.submitted_at,
