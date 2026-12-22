@@ -4,6 +4,9 @@ export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  // Browsers may reuse the preflight answer for two hours, saving a round trip
+  // per request on slow mobile networks.
+  "Access-Control-Max-Age": "7200",
 };
 
 export function jsonResponse(body: unknown, status = 200): Response {
@@ -145,11 +148,28 @@ export function roundToFive(metres: number): number {
   return Math.round(metres / 5) * 5;
 }
 
-type CourseEmbed = { course_code?: string | null; title?: string | null } | null;
+export type PublicCourse = { code: string; title: string } | null;
 
-/** Course details a student may see once they hold a valid session QR. */
-export function publicCourse(embed: CourseEmbed | CourseEmbed[] | undefined) {
-  const course = Array.isArray(embed) ? embed[0] : embed;
-  if (!course) return null;
-  return { code: course.course_code ?? "", title: course.title ?? "" };
+/**
+ * Course details a student may see once they hold a valid session QR. Read with
+ * a separate query rather than an embed: attendance_sessions has two foreign
+ * keys to courses, which makes an embed ambiguous. The course name is only a
+ * label, so a failed lookup returns null and never blocks a check-in.
+ */
+export async function lookupCourse(
+  admin: ReturnType<typeof createAdminClient>,
+  courseId: string | null | undefined,
+): Promise<PublicCourse> {
+  if (!courseId) return null;
+  const { data, error } = await admin
+    .from("courses")
+    .select("course_code, title")
+    .eq("id", courseId)
+    .maybeSingle();
+  if (error) {
+    console.warn("course lookup failed", { code: error.code, message: error.message });
+    return null;
+  }
+  if (!data) return null;
+  return { code: data.course_code ?? "", title: data.title ?? "" };
 }

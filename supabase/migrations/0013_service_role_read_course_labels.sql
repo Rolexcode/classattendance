@@ -1,0 +1,11 @@
+-- Let the check-in and signal functions read the course label.
+--
+-- The student check-in and signal functions show the course code and name to a student
+-- who holds a valid session QR. They read it with the service-role client, which had no
+-- SELECT permission on courses, so the lookup failed on every request. The lookup is
+-- designed to fail quietly, so the course name was simply never shown.
+--
+-- Grant read access to only the three columns the label needs. Everything else on
+-- courses (including lecturer_id) stays unreadable to the service role from this grant.
+-- Idempotent, and already applied to the live project.
+grant select (id, course_code, title) on public.courses to service_role;
