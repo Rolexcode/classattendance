@@ -49,7 +49,10 @@ async function callPublicFunction<T>(name: string, body: unknown, timeoutMs = 20
   try {
     payload = await response.json();
   } catch {
-    // Handled below with a generic message.
+    payload = null;
+  }
+  if (response.ok && (payload === null || typeof payload !== "object")) {
+    throw new NetworkError("The network sent back something unexpected. Trying again may help.");
   }
   if (!response.ok) {
     const details = (payload ?? {}) as { error?: unknown; code?: unknown };
@@ -104,5 +107,5 @@ export type CheckInResult = {
 };
 
 export function submitStudentCheckIn(input: LocationInput & { name: string; matric: string }): Promise<CheckInResult> {
-  return callPublicFunction("student-check-in", input);
+  return callPublicFunction("student-check-in", input, 25_000);
 }
