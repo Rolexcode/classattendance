@@ -25,3 +25,19 @@
 .status-tag.delegate-invited{background:#fffaeb;color:#93370d}
 .status-tag.delegate-revoked,.status-tag.delegate-expired{background:#fef3f2;color:#b42318}
 @media (max-width:900px){.delegate-invite-form{grid-template-columns:1fr}.delegate-accept-link{flex-direction:column;align-items:stretch}}
+
+/* Optional class roster */
+.roster-panel{margin-top:16px}
+.roster-actions{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0 6px}
+.roster-delete{color:#b42318}
+.roster-preview{border:1px solid #b2ccff;background:#f5f8ff;border-radius:12px;padding:14px;margin:14px 0}
+.roster-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.roster-preview-details{margin:10px 0;font-size:13px}
+.roster-preview-details summary{cursor:pointer;font-weight:600}
+.roster-preview-details ul{margin:8px 0;padding-left:18px;display:grid;gap:4px}
+.roster-preview-details .flag-badge{margin-left:8px}
+.roster-preview-error{color:#b42318;font-size:13px}
+.roster-table-wrap{max-height:420px;overflow:auto}
+.roster-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}
+.roster-tab{padding:8px 14px;border:1px solid #d0d5dd;border-radius:999px;background:#fff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;color:#36435b}
+.roster-tab.active{background:#175cd3;border-color:#175cd3;color:#fff}
