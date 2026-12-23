@@ -129,6 +129,8 @@ export type AttendanceListRow = {
   id: string;
   student_name: string;
   matric_number: string;
+  /** Matching key for the optional class roster (see lib/matric.ts). */
+  normalized_matric_number: string;
   submitted_at: string;
   verification_status: "accepted" | "flagged";
   distance_from_lecturer_m: number | null;
@@ -137,7 +139,7 @@ export type AttendanceListRow = {
 };
 
 const LIST_COLUMNS =
-  "id, student_name, matric_number, submitted_at, verification_status, distance_from_lecturer_m, student_accuracy_m, flag_reasons";
+  "id, student_name, matric_number, normalized_matric_number, submitted_at, verification_status, distance_from_lecturer_m, student_accuracy_m, flag_reasons";
 
 const FLAG_LABELS: Record<string, string> = {
   identical_location: "Same exact location as another check-in",

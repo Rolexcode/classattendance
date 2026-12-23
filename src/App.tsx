@@ -7,6 +7,7 @@ const AdminPage = lazy(() => import("./components/AdminPage"));
 const SessionAttendanceList = lazy(() => import("./components/SessionAttendanceList"));
 const AcceptDelegation = lazy(() => import("./components/AcceptDelegation"));
 const DelegatesPanel = lazy(() => import("./components/DelegatesPanel"));
+const RosterPanel = lazy(() => import("./components/RosterPanel"));
 
 function DeferredScreen({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<main className="student-checkin"><p>Loading…</p></main>}>{children}</Suspense>;
@@ -721,12 +722,22 @@ function App() {
                 </section>
               )}
               <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search courses..." /></div><button className="outline-button" onClick={() => setSearch("")}><Filter size={16} /> Clear filters</button></div>
-              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span></div><div className="course-code">{course.code}{course.isDelegated && <span className="hoc-badge">HOC</span>}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><span className="course-card-actions">{!course.isDelegated && isApprovedLecturer && <button className="text-button" onClick={() => setSelectedCourse(course)}>Delegates</button>}<button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></span></div></article>)}
+              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span></div><div className="course-code">{course.code}{course.isDelegated && <span className="hoc-badge">HOC</span>}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><span className="course-card-actions">{!course.isDelegated && isApprovedLecturer && <button className="text-button" onClick={() => setSelectedCourse(course)}>Delegates</button>}<button className="text-button" onClick={() => setSelectedCourse(course)}>Class list</button><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></span></div></article>)}
                 {isApprovedLecturer && <button className="add-course-card" onClick={() => setShowCourseModal(true)}><span><Plus size={20} /></span><strong>Add another course</strong><small>Set up a course in seconds</small></button>}
               </section>
               {isApprovedLecturer && selectedCourse && !selectedCourse.isDelegated && (
                 <DeferredScreen>
                   <DelegatesPanel courseId={selectedCourse.id} courseCode={selectedCourse.code} notify={notify} />
+                </DeferredScreen>
+              )}
+              {selectedCourse && (
+                <DeferredScreen>
+                  <RosterPanel
+                    courseId={selectedCourse.id}
+                    courseCode={selectedCourse.code}
+                    isOwner={!selectedCourse.isDelegated && isApprovedLecturer}
+                    notify={notify}
+                  />
                 </DeferredScreen>
               )}
             </>
@@ -748,6 +759,8 @@ function App() {
 
       {listSession && <Suspense fallback={null}><SessionAttendanceList
         sessionId={listSession.id}
+        courseId={listSession.courseId}
+        isOwner={!(courses.find((c) => c.id === listSession.courseId)?.isDelegated ?? false)}
         courseCode={courses.find((c) => c.id === listSession.courseId)?.code ?? "Course"}
         courseTitle={courses.find((c) => c.id === listSession.courseId)?.title ?? ""}
         dateLabel={listSession.date}

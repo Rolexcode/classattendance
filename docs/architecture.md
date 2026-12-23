@@ -192,3 +192,54 @@ shipping before the migration (missing tables/columns read as a plain
 lecturer account), but invites only work once all three are live. Also add
 `/accept-delegation` to the Supabase Auth redirect URL allow-list so invite
 emails land on the accept page.
+
+## 13. Optional class roster
+
+A lecturer may upload a class list (CSV) for a course. It is optional,
+per-course, and read-time only: the student check-in path is untouched, a
+matric that is not on the list is flagged "Not on class list" in the
+lecturer/HOC view and never blocked, and a course with no roster behaves
+exactly as before. Deleting the roster never touches attendance records.
+
+How it works:
+
+- Migration `0015_course_roster.sql` adds `course_rosters` (one per course:
+  source filename, uploaded by/at, student count) and `roster_students`
+  (matric as written, `normalized_matric_number`, full name; unique per
+  course + normalized matric). Browsers get SELECT only, scoped by RLS to
+  the course owner or an active delegate (`can_manage_course()`); there are
+  no browser insert/update/delete grants or policies, and no anon access.
+- Matric matching uses the exact normalization check-in already stores:
+  `upper(regexp_replace(trim(matric), '\s+', '', 'g'))` (trim, strip all
+  whitespace, uppercase; slashes/hyphens kept). `src/lib/matric.ts` mirrors
+  it for the browser and the Edge Function, pinned by tests.
+- `manage-roster` Edge Function (service role) is the only writer:
+  `replace` / `merge` / `delete`, approved-lecturer + course-owner only, so
+  a delegate can view the roster but can never change it. Rows are
+  re-validated server-side (cap 2,000 students, matric 3-40 chars, name
+  2-120, de-duplicated by normalized matric; a merge that would pass the
+  cap is rejected). Replace upserts the new students before deleting stale
+  ones, so a mid-write failure leaves a superset of the new list and a
+  retry converges; `student_count` is recounted after every write.
+- CSV parsing is pure and preview-first (`src/lib/rosterCsv.ts`): header
+  synonyms (matric/reg no/registration number; name/full name/student
+  name), quoted fields, CRLF, Excel BOM, semicolon/tab delimiters, extra
+  columns, and a no-header fallback (matric, name) that refuses files it
+  cannot confidently read. The preview shows valid rows, duplicates
+  (first kept, name conflicts called out), invalid rows with line numbers,
+  and the diff against the current list (added/removed/renamed/unchanged)
+  before the lecturer confirms replace or merge.
+- Matching is pure and read-time (`src/lib/rosterMatch.ts`): a session
+  splits into Present / Absent / Unknown tabs with counts; a present
+  student whose typed name does not plausibly match the roster name
+  (tolerant of order, dropped middle names, initials, hyphens, accents)
+  gets a warning badge, never a block. Course attendance % per student is
+  present sessions over held sessions, where held = active or closed
+  (scheduled and expired sessions count against nobody); the owner can
+  export it as CSV. The HOC sees the roster and tabs read-only, with no
+  upload, delete, or full-roster export.
+
+Deploy order for the roster: `supabase db push` (0015), then
+`supabase functions deploy manage-roster` (or deploy all functions), then
+the frontend. XLSX upload is a later addition; CSV is the supported
+format.
