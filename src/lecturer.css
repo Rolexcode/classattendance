@@ -10,3 +10,18 @@
 .qr-modal .qr-actions{flex-wrap:wrap}
 .qr-modal .qr-actions>*{flex:1 1 auto}
 .modal .flag-filter{display:inline-flex;flex-direction:row;margin:0}
+
+/* Course delegation (HOC) */
+.hoc-badge{display:inline-flex;align-items:center;margin-left:8px;padding:2px 7px;border-radius:999px;background:#eef4ff;color:#175cd3;border:1px solid #b2ccff;font-size:10px;font-weight:700;letter-spacing:.06em;vertical-align:middle}
+.mini-course .hoc-badge{margin-left:auto}
+.course-card-actions{display:inline-flex;gap:12px;align-items:center}
+.delegates-panel{margin-top:16px}
+.delegate-invite-form{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:12px;align-items:end;margin:14px 0 6px}
+.delegate-invite-form label{display:grid;gap:6px;font-size:13px;font-weight:600}
+.delegate-invite-form input{padding:10px 12px;border:1px solid #d0d5dd;border-radius:10px;font:inherit;font-weight:400}
+.delegate-accept-link{display:flex;gap:14px;align-items:center;justify-content:space-between;background:#ecfdf3;border:1px solid #abefc6;border-radius:12px;padding:14px;margin:14px 0;font-size:13px}
+.delegate-accept-link small{display:block;margin-top:6px;overflow-wrap:anywhere;color:#05603a}
+.status-tag.delegate-active{background:#ecfdf3;color:#05603a}
+.status-tag.delegate-invited{background:#fffaeb;color:#93370d}
+.status-tag.delegate-revoked,.status-tag.delegate-expired{background:#fef3f2;color:#b42318}
+@media (max-width:900px){.delegate-invite-form{grid-template-columns:1fr}.delegate-accept-link{flex-direction:column;align-items:stretch}}

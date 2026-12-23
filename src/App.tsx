@@ -5,13 +5,17 @@ const SettingsPage = lazy(() => import("./components/SettingsPage"));
 const NotificationsPage = lazy(() => import("./components/NotificationsPage"));
 const AdminPage = lazy(() => import("./components/AdminPage"));
 const SessionAttendanceList = lazy(() => import("./components/SessionAttendanceList"));
+const AcceptDelegation = lazy(() => import("./components/AcceptDelegation"));
+const DelegatesPanel = lazy(() => import("./components/DelegatesPanel"));
 
 function DeferredScreen({ children }: { children: React.ReactNode }) {
   return <Suspense fallback={<main className="student-checkin"><p>Loading…</p></main>}>{children}</Suspense>;
 }
 import { supabase } from "./lib/supabase";
 import { getBestLocation } from "./lib/location";
-import { createLecturerCourse, listLecturerCourses, type CourseRow } from "./lib/courses";
+import { createLecturerCourse, listAccessibleCourses, type CourseRow } from "./lib/courses";
+import { getAccountContext, type AccountContext } from "./lib/delegates";
+import { actorLabel } from "./lib/delegation";
 import {
   activateAttendanceSession,
   closeAttendanceSession,
@@ -51,6 +55,10 @@ type Course = {
   level: string;
   students: number;
   color: string;
+  /** The lecturer who owns the course. */
+  ownerId: string;
+  /** True when this course was delegated to the signed-in user (HOC). */
+  isDelegated: boolean;
 };
 
 type AttendanceSession = {
@@ -66,11 +74,14 @@ type AttendanceSession = {
   scheduledEnd: string;
   anchorAccuracy: number | null;
   qrToken?: string;
+  createdBy: string | null;
+  activatedBy: string | null;
+  closedBy: string | null;
 };
 
 const courseColors = ["blue", "violet", "orange"];
 
-function mapCourse(row: CourseRow, index: number): Course {
+function mapCourse(row: CourseRow, index: number, currentUserId?: string): Course {
   return {
     id: row.id,
     code: row.course_code,
@@ -78,6 +89,8 @@ function mapCourse(row: CourseRow, index: number): Course {
     level: row.level ?? "Level not set",
     students: row.expected_students ?? 0,
     color: courseColors[index % courseColors.length],
+    ownerId: row.lecturer_id,
+    isDelegated: Boolean(currentUserId) && row.lecturer_id !== currentUserId,
   };
 }
 
@@ -99,6 +112,9 @@ function mapSession(row: AttendanceSessionRow): AttendanceSession {
     scheduledStart: row.scheduled_start,
     scheduledEnd: row.scheduled_end,
     anchorAccuracy: typeof row.lecturer_accuracy_m === "number" ? row.lecturer_accuracy_m : null,
+    createdBy: row.created_by ?? null,
+    activatedBy: row.activated_by ?? null,
+    closedBy: row.closed_by ?? null,
   };
 }
 
@@ -133,6 +149,7 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountContext | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -142,6 +159,7 @@ function App() {
         if (mounted) {
           setUser(null);
           setApprovalStatus(null);
+          setAccount(null);
           setAuthLoading(false);
         }
         return;
@@ -150,16 +168,15 @@ function App() {
       if (mounted) setUser(session.user);
 
       try {
-        const { data, error } = await supabase
-          .from("lecturer_profiles")
-          .select("verification_status")
-          .eq("id", session.user.id)
-          .single();
-
+        // Who is this: approved/pending lecturer, delegate (HOC), or both?
+        const context = await getAccountContext(session.user.id);
         if (!mounted) return;
-        setApprovalStatus(error || !data ? "error" : data.verification_status);
+        setAccount(context);
+        setApprovalStatus(
+          context.hasLecturerProfile ? context.approvalStatus : null,
+        );
       } catch (error) {
-        console.error("Lecturer profile check failed:", error);
+        console.error("Account check failed:", error);
         if (mounted) setApprovalStatus("error");
       } finally {
         if (mounted) setAuthLoading(false);
@@ -176,6 +193,7 @@ function App() {
         if (mounted) {
           setUser(null);
           setApprovalStatus(null);
+          setAccount(null);
           setAuthLoading(false);
         }
       });
@@ -225,6 +243,10 @@ function App() {
   const [workspaceError, setWorkspaceError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const isApprovedLecturer = approvalStatus === "approved";
+  const isDelegateOnly = account?.isDelegateOnly ?? false;
+  const canUseWorkspace = account?.canUseWorkspace ?? isApprovedLecturer;
+  const workspaceRoleLabel = isDelegateOnly ? "Head of class" : "Lecturer";
   const totalStudents = courses.reduce((sum, course) => sum + course.students, 0);
   const currentSession = sessions.find((session) => session.status === "Active");
   const qrSessionLive = selectedSession ? (selectedSession.status === "Scheduled" || selectedSession.status === "Active") : false;
@@ -234,14 +256,14 @@ function App() {
   );
 
   useEffect(() => {
-    if (!user || approvalStatus !== "approved") return;
+    if (!user || !canUseWorkspace) return;
     let cancelled = false;
     setDataLoading(true);
     setWorkspaceError("");
-    Promise.all([listLecturerCourses(), expireStaleSessions().then(() => listLecturerSessions()), getAttendanceCounts(), listRecentAttendance(10)])
+    Promise.all([listAccessibleCourses(), expireStaleSessions().then(() => listLecturerSessions()), getAttendanceCounts(), listRecentAttendance(10)])
       .then(([courseRows, sessionRows, counts, recent]) => {
         if (cancelled) return;
-        const mappedCourses = courseRows.map(mapCourse);
+        const mappedCourses = courseRows.map((row, index) => mapCourse(row, index, user.id));
         setCourses(mappedCourses);
         setSelectedCourse((current) => current
           ? mappedCourses.find((course) => course.id === current.id) ?? mappedCourses[0] ?? null
@@ -262,7 +284,7 @@ function App() {
       })
       .finally(() => { if (!cancelled) setDataLoading(false); });
     return () => { cancelled = true; };
-  }, [user, approvalStatus, refreshKey]);
+  }, [user, canUseWorkspace, refreshKey]);
 
   useEffect(() => {
     if (!selectedCourse && courses.length > 0) setSelectedCourse(courses[0]);
@@ -297,6 +319,19 @@ function App() {
     window.setTimeout(() => setToast(""), 2600);
   }
 
+  // "Created by You · Activated by HOC · Closed by Lecturer" for a session.
+  function sessionAuditLine(session: AttendanceSession): string | null {
+    const course = courses.find((c) => c.id === session.courseId);
+    const parts: string[] = [];
+    const created = actorLabel(session.createdBy, course?.ownerId, user?.id);
+    const activated = actorLabel(session.activatedBy, course?.ownerId, user?.id);
+    const closed = actorLabel(session.closedBy, course?.ownerId, user?.id);
+    if (created) parts.push(`Created by ${created}`);
+    if (activated) parts.push(`Activated by ${activated}`);
+    if (closed) parts.push(`Closed by ${closed}`);
+    return parts.length ? parts.join(" · ") : null;
+  }
+
   async function createCourse(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCourseFormError("");
@@ -314,7 +349,7 @@ function App() {
         level: courseLevel,
         expected_students: courseCount.trim() ? Number(courseCount) : null,
       });
-      const course = mapCourse(row, courses.length);
+      const course = mapCourse(row, courses.length, user?.id);
       setCourses((items) => [course, ...items]);
       setSelectedCourse(course);
       setCourseCode("");
@@ -470,7 +505,7 @@ function App() {
         accuracyM: position.coords.accuracy,
       }, { recapture });
       const accuracy = Math.round(position.coords.accuracy);
-      const updated = { ...selectedSession, status: "Active" as const, anchorAccuracy: position.coords.accuracy };
+      const updated = { ...selectedSession, status: "Active" as const, anchorAccuracy: position.coords.accuracy, activatedBy: user?.id ?? selectedSession.activatedBy };
       setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
       setSelectedSession(updated);
       notify(`${recapture ? "Location updated" : "Attendance is open"}. Your location is accurate to about ${accuracy} m (${anchorQuality(accuracy).label.toLowerCase()}).`);
@@ -493,7 +528,7 @@ function App() {
     try {
       await closeAttendanceSession(selectedSession.id);
       forgetQr(selectedSession.id);
-      const updated = { ...selectedSession, status: "Completed" as const };
+      const updated = { ...selectedSession, status: "Completed" as const, closedBy: user?.id ?? selectedSession.closedBy };
       setSessions((items) => items.map((item) => item.id === selectedSession.id ? updated : item));
       setSelectedSession(updated);
       notify("Attendance session closed");
@@ -509,6 +544,11 @@ function App() {
   ];
 
   if (authLoading) return <p>Loading your workspace...</p>;
+
+  // Invite landing page: works signed out (delegate signup) and signed in.
+  if (window.location.pathname === "/accept-delegation") {
+    return <DeferredScreen><AcceptDelegation user={user} /></DeferredScreen>;
+  }
 
   if (!user) return <DeferredScreen><Auth onAuthenticated={() => { }} /></DeferredScreen>;
   if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return <DeferredScreen><AdminPage /></DeferredScreen>;
@@ -540,7 +580,10 @@ function App() {
     );
   }
 
-  if (approvalStatus !== "approved") {
+  // Delegate-only accounts (heads of class) and anyone holding an active
+  // delegation skip the lecturer approval gate. A pending lecturer with no
+  // delegation still waits for approval, exactly as before.
+  if (!canUseWorkspace) {
     const isRejected = approvalStatus === "rejected";
     const isSuspended = approvalStatus === "suspended";
 
@@ -582,7 +625,7 @@ function App() {
         <div className="workspace-label">WORKSPACE</div>
         <button className={`workspace-switch ${activeNav === "Overview" ? "selected" : ""}`} onClick={() => setActiveNav("Overview")}>
           <span className="workspace-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</span>
-          <span className="workspace-copy"><strong>{user.email?.split("@")[0] ?? "Lecturer"}</strong><small>Lecturer workspace</small></span>
+          <span className="workspace-copy"><strong>{user.email?.split("@")[0] ?? workspaceRoleLabel}</strong><small>{isDelegateOnly ? "HOC workspace" : "Lecturer workspace"}</small></span>
           <ChevronDown size={15} />
         </button>
         <div className="nav-label">MENU</div>
@@ -594,11 +637,11 @@ function App() {
             </button>
           ))}
         </nav>
-        <div className="nav-label course-nav-label">YOUR COURSES <button onClick={() => setShowCourseModal(true)} aria-label="Add course"><Plus size={15} /></button></div>
+        <div className="nav-label course-nav-label">{isDelegateOnly ? "DELEGATED COURSES" : "YOUR COURSES"} {isApprovedLecturer && <button onClick={() => setShowCourseModal(true)} aria-label="Add course"><Plus size={15} /></button>}</div>
         <div className="mini-course-list">
           {courses.slice(0, 4).map((course) => (
             <button key={course.id} className="mini-course" onClick={() => { setSelectedCourse(course); setActiveNav("Courses"); }}>
-              <span className={`course-dot ${course.color}`}></span><span>{course.code}</span>
+              <span className={`course-dot ${course.color}`}></span><span>{course.code}</span>{course.isDelegated && <span className="hoc-badge">HOC</span>}
             </button>
           ))}
         </div>
@@ -607,7 +650,7 @@ function App() {
           <button className="nav-item" onClick={() => notify("Help centre coming soon")}><CircleHelp size={18} /><span>Help & support</span></button>
           <div className="profile-card">
             <div className="profile-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
-            <div className="profile-copy"><strong>{user.email ?? "Lecturer account"}</strong><small>Lecturer</small></div>
+            <div className="profile-copy"><strong>{user.email ?? `${workspaceRoleLabel} account`}</strong><small>{workspaceRoleLabel}</small></div>
             <MoreHorizontal size={18} />
           </div>
         </div>
@@ -617,7 +660,7 @@ function App() {
         <header className="topbar">
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{activeNav}</strong></div>
           <div className="top-actions">
-            <span className="demo-pill">LECTURER WORKSPACE</span>
+            <span className="demo-pill">{isDelegateOnly ? "HOC WORKSPACE" : "LECTURER WORKSPACE"}</span>
             <button className="icon-button" onClick={() => setActiveNav("Notifications")} aria-label="Notifications"><Bell size={18} /><i></i></button>
             <div className="top-avatar">{(user.email?.[0] ?? "L").toUpperCase()}</div>
           </div>
@@ -651,16 +694,16 @@ function App() {
                 </div>
                 <div className="panel quick-panel">
                   <div className="panel-heading"><div><div className="section-kicker">QUICK ACTIONS</div><h2>Make something happen</h2></div></div>
-                  <button className="quick-action" onClick={() => setShowCourseModal(true)}><span className="quick-icon violet"><Plus size={18} /></span><span><strong>Add a course</strong><small>Set up a new course for attendance</small></span><ChevronRight size={17} /></button>
+                  {isApprovedLecturer && <button className="quick-action" onClick={() => setShowCourseModal(true)}><span className="quick-icon violet"><Plus size={18} /></span><span><strong>Add a course</strong><small>Set up a new course for attendance</small></span><ChevronRight size={17} /></button>}
                   <button className="quick-action" onClick={() => setShowSessionModal(true)}><span className="quick-icon blue"><QrCode size={18} /></span><span><strong>Prepare a QR code</strong><small>Create and print before class</small></span><ChevronRight size={17} /></button>
                   <button className="quick-action" onClick={() => setActiveNav("Attendance")}><span className="quick-icon green"><FileSpreadsheet size={18} /></span><span><strong>View attendance lists</strong><small>See who checked in and download the list</small></span><ChevronRight size={17} /></button>
                   <div className="tip-box"><ShieldCheck size={17} /><span><strong>One session, one location.</strong> Activate attendance when you arrive at the classroom.</span></div>
                 </div>
               </section>
               <section className="panel courses-panel">
-                <div className="panel-heading"><div><div className="section-kicker">YOUR TEACHING</div><h2>Courses overview</h2></div><button className="text-button" onClick={() => setActiveNav("Courses")}>All courses <ArrowUpRight size={15} /></button></div>
+                <div className="panel-heading"><div><div className="section-kicker">{isDelegateOnly ? "DELEGATED TO YOU" : "YOUR TEACHING"}</div><h2>Courses overview</h2></div><button className="text-button" onClick={() => setActiveNav("Courses")}>All courses <ArrowUpRight size={15} /></button></div>
                 <div className="course-table-wrap"><table><thead><tr><th>COURSE</th><th>LEVEL</th><th>EXPECTED STUDENTS</th><th>LAST SESSION</th><th></th></tr></thead><tbody>
-                  {courses.map((course) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong><small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{sessions.find((session) => session.courseId === course.id)?.date ?? "No session yet"}</td><td><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session</button></td></tr>)}
+                  {courses.map((course) => <tr key={course.id}><td><div className="table-course"><span className={`course-icon small ${course.color}`}><BookOpen size={15} /></span><span><strong>{course.code}</strong>{course.isDelegated && <span className="hoc-badge">HOC</span>}<small>{course.title}</small></span></div></td><td>{course.level}</td><td>{course.students}</td><td>{sessions.find((session) => session.courseId === course.id)?.date ?? "No session yet"}</td><td><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session</button></td></tr>)}
                 </tbody></table></div>
               </section>
             </>
@@ -668,21 +711,34 @@ function App() {
 
           {activeNav === "Courses" && (
             <>
-              <section className="welcome-row"><div><div className="date-line">YOUR TEACHING WORKSPACE</div><h1>Your courses</h1><p>Manage the courses you teach and prepare attendance for each lecture.</p></div><button className="primary-button" onClick={() => setShowCourseModal(true)}><Plus size={17} /> Add course</button></section>
+              <section className="welcome-row"><div><div className="date-line">{isDelegateOnly ? "HEAD OF CLASS WORKSPACE" : "YOUR TEACHING WORKSPACE"}</div><h1>{isDelegateOnly ? "Delegated courses" : "Your courses"}</h1><p>{isDelegateOnly ? "Run attendance for the course your lecturer delegated to you." : "Manage the courses you teach and prepare attendance for each lecture."}</p></div>{isApprovedLecturer && <button className="primary-button" onClick={() => setShowCourseModal(true)}><Plus size={17} /> Add course</button>}</section>
+              {!dataLoading && courses.length === 0 && (
+                <section className="panel" style={{ padding: 20, marginBottom: 16 }}>
+                  <h2>{isDelegateOnly ? "No delegated course yet" : "No courses yet"}</h2>
+                  <p className="field-hint">{isDelegateOnly
+                    ? "When your lecturer delegates a course to you and you accept the invite, it will appear here. If you already accepted, ask your lecturer to check the delegation has not expired or been revoked."
+                    : "Add your first course to start taking attendance."}</p>
+                </section>
+              )}
               <div className="toolbar"><div className="search-box"><Search size={17} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search courses..." /></div><button className="outline-button" onClick={() => setSearch("")}><Filter size={16} /> Clear filters</button></div>
-              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span></div><div className="course-code">{course.code}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></div></article>)}
-                <button className="add-course-card" onClick={() => setShowCourseModal(true)}><span><Plus size={20} /></span><strong>Add another course</strong><small>Set up a course in seconds</small></button>
+              <section className="course-cards">{filteredCourses.map((course) => <article className="panel course-card" key={course.id}><div className="course-card-top"><span className={`course-icon ${course.color}`}><BookOpen size={20} /></span></div><div className="course-code">{course.code}{course.isDelegated && <span className="hoc-badge">HOC</span>}</div><h2>{course.title}</h2><p>{course.level}</p><div className="course-card-footer"><span><Users size={15} /> {course.students} expected students</span><span className="course-card-actions">{!course.isDelegated && isApprovedLecturer && <button className="text-button" onClick={() => setSelectedCourse(course)}>Delegates</button>}<button className="text-button" onClick={() => { setSelectedCourse(course); setShowSessionModal(true); }}>Create session <ArrowUpRight size={15} /></button></span></div></article>)}
+                {isApprovedLecturer && <button className="add-course-card" onClick={() => setShowCourseModal(true)}><span><Plus size={20} /></span><strong>Add another course</strong><small>Set up a course in seconds</small></button>}
               </section>
+              {isApprovedLecturer && selectedCourse && !selectedCourse.isDelegated && (
+                <DeferredScreen>
+                  <DelegatesPanel courseId={selectedCourse.id} courseCode={selectedCourse.code} notify={notify} />
+                </DeferredScreen>
+              )}
             </>
           )}
 
-          {activeNav === "Settings" && <DeferredScreen><SettingsPage user={user} onSignOut={async () => { const { error } = await supabase.auth.signOut(); if (error) throw error; }} notify={notify} /></DeferredScreen>}
+          {activeNav === "Settings" && <DeferredScreen><SettingsPage isDelegateOnly={isDelegateOnly} user={user} onSignOut={async () => { const { error } = await supabase.auth.signOut(); if (error) throw error; }} notify={notify} /></DeferredScreen>}
           {activeNav === "Notifications" && <DeferredScreen><NotificationsPage onOpenSettings={() => setActiveNav("Settings")} /></DeferredScreen>}
           {activeNav === "Attendance" && (
             <>
               <section className="welcome-row"><div><div className="date-line">SESSION HISTORY</div><h1>Attendance records</h1><p>Review attendance sessions and download the records you need.</p></div><button className="primary-button" onClick={() => setShowSessionModal(true)}><Plus size={17} /> New session</button></section>
               <section className="stats-grid compact-stats"><StatCard label="Total sessions" value={String(sessions.length).padStart(2, "0")} note="Across all courses" icon={<CalendarDays size={18} />} tone="blue" /><StatCard label="Students present" value={String(totalCheckIns)} note="Recorded check-ins" icon={<Users size={18} />} tone="green" /><StatCard label="Check-ins per session" value={sessions.length ? (totalCheckIns / sessions.length).toFixed(1) : "0"} note="Recorded check-ins per session" icon={<Activity size={18} />} tone="violet" /></section>
-              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small></div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}{session.flagged > 0 && <small className="flag-note">{session.flagged} flagged</small>}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="text-button" onClick={() => setListSession(session)}>View list</button><button className="text-button" onClick={() => void openSessionQr(session)}>QR</button></td></tr>; })}</tbody></table></div></section>
+              <section className="panel sessions-panel"><div className="panel-heading"><div><div className="section-kicker">YOUR SCHEDULE</div><h2>Scheduled and recent sessions</h2></div></div><div className="course-table-wrap"><table><thead><tr><th>SESSION</th><th>DATE & TIME</th><th>RADIUS</th><th>STUDENTS PRESENT</th><th>STATUS</th><th></th></tr></thead><tbody>{sessions.map((session) => { const course = courses.find((c) => c.id === session.courseId); return <tr key={session.id}><td><div className="session-table-title"><strong>{course?.code ?? "Course"}</strong><small>{session.id}</small>{sessionAuditLine(session) && <small>{sessionAuditLine(session)}</small>}</div></td><td>{session.date} · {session.time}</td><td>{session.radius}m</td><td>{session.present || "—"} / {course?.students ?? "—"}{session.flagged > 0 && <small className="flag-note">{session.flagged} flagged</small>}</td><td><span className={`status-tag ${session.status.toLowerCase()}`}>{session.status}</span></td><td><button className="text-button" onClick={() => setListSession(session)}>View list</button><button className="text-button" onClick={() => void openSessionQr(session)}>QR</button></td></tr>; })}</tbody></table></div></section>
               <section className="panel records-panel"><div className="panel-heading"><div><div className="section-kicker">LATEST CHECK-INS</div><h2>Recent student submissions</h2></div><span className="verified-label"><ShieldCheck size={15} /> Server-verified check-ins</span></div><div className="course-table-wrap"><table><thead><tr><th>STUDENT</th><th>MATRIC NUMBER</th><th>TIME SUBMITTED</th><th>VERIFICATION</th></tr></thead><tbody>{attendanceRecords.slice(0, 10).map((record) => <tr key={record.id}><td><strong>{record.student_name}</strong></td><td>{record.matric_number}</td><td>{new Date(record.submitted_at).toLocaleString()}</td><td>{record.verification_status === "flagged" ? <span className="flag-badge">Flagged</span> : <span className="verified-label"><Check size={14} /> accepted</span>}</td></tr>)}</tbody></table></div></section>
             </>
           )}
@@ -702,7 +758,7 @@ function App() {
         notify={notify}
       /></Suspense>}
 
-      {showCourseModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => { setCourseCode(e.target.value); setCourseFormError(""); }} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div>{courseFormError && <p role="alert" style={{ color: "#b42318", fontSize: 13, margin: "4px 0 0" }}>{courseFormError}</p>}<label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
+      {showCourseModal && isApprovedLecturer && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCourseModal(false); }}><form className="modal" onSubmit={createCourse}><div className="modal-header"><div><div className="section-kicker">COURSE SETUP</div><h2>Add a course</h2><p>Create this once. You'll reuse it for every lecture.</p></div><button type="button" className="icon-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}><X size={19} /></button></div><label>Course title<input required value={courseTitle} onChange={(e) => setCourseTitle(e.target.value)} placeholder="e.g. Data Structures & Algorithms" /></label><div className="form-row"><label>Course code<input required value={courseCode} onChange={(e) => { setCourseCode(e.target.value); setCourseFormError(""); }} placeholder="e.g. CSC 301" /></label><label>Level<select value={courseLevel} onChange={(e) => setCourseLevel(e.target.value)}><option>100 Level</option><option>200 Level</option><option>300 Level</option><option>400 Level</option><option>500 Level</option><option>Other</option></select></label></div>{courseFormError && <p role="alert" style={{ color: "#b42318", fontSize: 13, margin: "4px 0 0" }}>{courseFormError}</p>}<label>Expected number of students <input type="number" min="1" value={courseCount} onChange={(e) => setCourseCount(e.target.value)} placeholder="e.g. 300" /></label><p className="field-hint">This is an estimate for your dashboard, not a limit on attendance.</p><div className="modal-actions"><button type="button" className="outline-button" onClick={() => { setShowCourseModal(false); setCourseFormError(""); }}>Cancel</button><button className="primary-button" type="submit" disabled={saving}>{saving ? "Saving..." : <><Plus size={16} /> Create course</>}</button></div></form></div>}
 
       {showSessionModal && <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowSessionModal(false); }}><form className="modal" onSubmit={createSession}><div className="modal-header"><div><div className="section-kicker">ATTENDANCE SETUP</div><h2>Prepare a session</h2><p>Create and print your QR code before heading to class.</p></div><button type="button" className="icon-button" onClick={() => setShowSessionModal(false)}><X size={19} /></button></div><label>Course<select required value={selectedCourse?.id ?? ""} onChange={(e) => setSelectedCourse(courses.find((c) => c.id === e.target.value) ?? null)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} — {course.title}</option>)}</select></label><div className="form-row"><label>Lecture date<input type="date" required value={sessionDate} onChange={(e) => setSessionDate(e.target.value)} /></label><label>Start time<input type="time" required value={sessionTime} onChange={(e) => setSessionTime(e.target.value)} /></label></div><label>Permitted location radius<select value={sessionRadius} onChange={(e) => setSessionRadius(e.target.value)}><option value="30">30 metres</option><option value="50">50 metres</option><option value="75">75 metres</option><option value="100">100 metres</option><option value="150">150 metres</option><option value="200">200 metres</option><option value="250">250 metres</option><option value="300">300 metres</option><option value="500">500 metres</option><option value="custom">Custom range</option></select></label>{sessionRadius === "custom" && <label>Custom radius (30–500 metres)<input type="number" min="30" max="500" step="1" required value={customSessionRadius} onChange={(e) => setCustomSessionRadius(e.target.value)} placeholder="Enter radius in metres" /><small className="field-hint">Choose a radius that covers your lecture venue.</small></label>}<label>Session duration<select value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)}><option value="60">1 hour</option><option value="90">1 hour 30 minutes</option><option value="120">2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option></select></label><div className="info-callout"><MapPin size={17} /><span><strong>Location is captured later.</strong> When you arrive at the classroom, activate this session from your phone. The QR code can be printed now.</span></div><div className="modal-actions"><button type="button" className="outline-button" onClick={() => setShowSessionModal(false)}>Cancel</button><button className="primary-button" type="submit" disabled={saving || !selectedCourse}>{saving ? "Creating session..." : <><QrCode size={16} /> Generate QR code</>}</button></div></form></div>}
 

@@ -1,10 +1,11 @@
 import {
+  courseManagerError,
   createQrToken,
   handleOptions,
   isFiniteNumber,
   isUuid,
   jsonResponse,
-  requireApprovedLecturer,
+  requireCourseManager,
   sha256,
 } from "../_shared/http.ts";
 
@@ -13,7 +14,7 @@ Deno.serve(async (request) => {
   if (preflight) return preflight;
 
   try {
-    const auth = await requireApprovedLecturer(request);
+    const auth = await requireCourseManager(request);
     if (auth instanceof Response) return auth;
 
     const body = await request.json().catch(() => null);
@@ -41,32 +42,9 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "The session start must be within the next year and not more than 15 minutes in the past." }, 400);
     }
 
-    // Course ownership is checked with the lecturer's JWT. This uses the same
-    // RLS policy as the dashboard's course query and avoids coupling this read
-    // to service-role table grants.
-    const { data: course, error: courseError } = await auth.lecturer
-      .from("courses")
-      .select("id, lecturer_id")
-      .eq("id", body.courseId)
-      .maybeSingle();
-
-    if (courseError) {
-      // Keep the client response safe, but write the database diagnostic to the
-      // function logs. This is the only reliable way to distinguish a stale
-      // deployed schema from a missing Edge Function permission/configuration.
-      console.error("create-session course lookup failed", {
-        code: courseError.code,
-        message: courseError.message,
-        hint: courseError.hint,
-        details: courseError.details,
-        courseId: body.courseId,
-        lecturerId: auth.user.id,
-      });
-      return jsonResponse({ error: "We couldn't verify that course.", code: courseError.code }, 500);
-    }
-    if (!course || course.lecturer_id !== auth.user.id) {
-      return jsonResponse({ error: "That course does not belong to your lecturer account." }, 403);
-    }
+    // Approved owner or active delegate for this course (can_manage_course).
+    const accessError = await courseManagerError(auth.admin, body.courseId, auth.user.id);
+    if (accessError) return accessError;
 
     const token = createQrToken();
     const tokenHash = await sha256(token);
@@ -75,7 +53,7 @@ Deno.serve(async (request) => {
     const { data: session, error: insertError } = await auth.admin
       .from("attendance_sessions")
       .insert({
-        course_id: course.id,
+        course_id: body.courseId,
         created_by: auth.user.id,
         status: "scheduled",
         qr_token_hash: tokenHash,

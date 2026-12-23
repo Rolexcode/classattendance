@@ -113,7 +113,7 @@ A separate student account table is not mandatory for the first release. Student
 
 - QR tokens are cryptographically random and unguessable.
 - QR tokens identify a session; they do not authorize attendance by themselves.
-- Only an authenticated course owner can create, activate or close that course's sessions.
+- Only an authenticated course owner — or an active, unexpired delegate for that exact course — can create, activate or close that course's sessions.
 - Only active, unexpired sessions accept check-ins.
 - The server calculates distance; clients never decide whether a location check passes.
 - Duplicate constraints are enforced by PostgreSQL, not only by frontend logic.
@@ -141,3 +141,54 @@ The raw QR token is intentionally not stored in the database. The lecturer brows
 4. Test on HTTPS. Browser geolocation is generally unavailable on insecure origins other than localhost.
 
 GPS and a self-declared matric number are deterrents, not proof of identity or physical presence. Device identifiers are random browser-generated pseudonyms and can be reset by clearing browser storage.
+
+## 12. Course delegation (head of class)
+
+A lecturer can delegate ONE course to its head of class (HOC). The HOC can
+create/activate/close sessions, rotate the QR, and view/export that course's
+attendance. They cannot edit or delete the course, manage delegates, or see
+any other course. The lecturer keeps full oversight and can revoke instantly.
+
+How it works:
+
+- Migration `0014_course_delegation.sql` adds `profiles` (lecturer/delegate
+  account type, backfilled for existing lecturers), `course_delegates`, and
+  `attendance_sessions.activated_by` / `closed_by` audit columns (alongside
+  `created_by`; `closed_by` stays null for auto-closed expired sessions, and
+  a location recapture overwrites `activated_by` — it records whose position
+  students are measured from).
+- Signup trigger split: `account_type='delegate'` metadata creates only a
+  delegate profile (name only, no institution/faculty/department, no lecturer
+  approval queue). The default path is the unchanged lecturer registration.
+  Metadata never grants access; privilege comes only from an active,
+  unexpired `course_delegates` row.
+- `can_manage_course(course_id, user_id)` is the single permission check,
+  used by RLS select policies (courses/sessions/records) and by the session
+  Edge Functions: approved course owner, or active unexpired delegate. A
+  pending/suspended owner therefore also loses session/record reads through
+  RLS (the frontend already blocks those accounts); a delegation is not
+  affected by the lecturer's later suspension.
+- `manage-delegation` Edge Function (service role; browsers never write
+  `course_delegates`, and cannot read the invite token hash column):
+  `invite` / `revoke` / `renew` are approved-owner-only; `accept` requires
+  the signed-in email to match the invited email. Invite tokens are
+  single-use, stored hashed, and expire after 7 days; delegations default to
+  about one semester (+5 months) and can be renewed (including reactivating
+  an expired/revoked delegation that was accepted before).
+- Invites try Supabase Auth `inviteUserByEmail` (redirect to
+  `/accept-delegation?token=…`) and always return a shareable accept link,
+  so the lecturer can send it manually when email fails or the HOC already
+  has an account. Set the optional `CLASSATTENDANCE_SITE_URL` Edge Function
+  secret to pin the link origin; otherwise the calling browser's origin is
+  used. Note Supabase free-tier email rate limits.
+- Frontend: delegate-only accounts bypass the approval gate and see only
+  delegated courses with an HOC badge; course creation and the Delegates
+  panel are lecturer-only. Sessions show "Created/Activated/Closed by
+  You/Lecturer/HOC". A user who is both lecturer and delegate gets both.
+
+Deploy order for delegation: `supabase db push` (0014), then
+`supabase functions deploy`, then the frontend. The frontend tolerates
+shipping before the migration (missing tables/columns read as a plain
+lecturer account), but invites only work once all three are live. Also add
+`/accept-delegation` to the Supabase Auth redirect URL allow-list so invite
+emails land on the accept page.

@@ -1,8 +1,9 @@
 import {
+  courseManagerError,
   handleOptions,
   isUuid,
   jsonResponse,
-  requireApprovedLecturer,
+  requireCourseManager,
 } from "../_shared/http.ts";
 
 Deno.serve(async (request) => {
@@ -10,7 +11,7 @@ Deno.serve(async (request) => {
   if (preflight) return preflight;
 
   try {
-    const auth = await requireApprovedLecturer(request);
+    const auth = await requireCourseManager(request);
     if (auth instanceof Response) return auth;
 
     const body = await request.json().catch(() => null);
@@ -27,26 +28,20 @@ Deno.serve(async (request) => {
     if (sessionError) return jsonResponse({ error: "We couldn't load this session." }, 500);
     if (!session) return jsonResponse({ error: "Attendance session not found." }, 404);
 
-    const { data: course, error: courseError } = await auth.lecturer
-      .from("courses")
-      .select("lecturer_id")
-      .eq("id", session.course_id)
-      .maybeSingle();
+    // Approved owner or active delegate for this session's course.
+    const accessError = await courseManagerError(auth.admin, session.course_id, auth.user.id);
+    if (accessError) return accessError;
 
-    if (courseError) return jsonResponse({ error: "We couldn't verify session ownership." }, 500);
-    if (!course || course.lecturer_id !== auth.user.id) {
-      return jsonResponse({ error: "You cannot close another lecturer's session." }, 403);
-    }
     if (session.status === "closed" || session.status === "expired") {
       return jsonResponse({ session });
     }
 
     const { data: updated, error: updateError } = await auth.admin
       .from("attendance_sessions")
-      .update({ status: "closed", closed_at: new Date().toISOString() })
+      .update({ status: "closed", closed_at: new Date().toISOString(), closed_by: auth.user.id })
       .eq("id", session.id)
       .in("status", ["scheduled", "active"])
-      .select("id, status, closed_at")
+      .select("id, status, closed_at, closed_by")
       .maybeSingle();
 
     if (updateError) return jsonResponse({ error: "The session could not be closed." }, 500);
