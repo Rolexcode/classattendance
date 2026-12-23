@@ -7,6 +7,7 @@ ClassAttendance helps lecturers create attendance sessions, share or print sessi
 ## Product principles
 
 - A lecturer creates a course once and creates a new attendance session for each lecture.
+- A lecturer can delegate one course to its head of class (HOC), who can run attendance for that course only — never the lecturer's other courses.
 - QR codes can be generated and printed before the lecturer reaches the venue.
 - A session becomes eligible to accept check-ins only after the lecturer activates it at the actual venue.
 - The lecturer's location is captured per session, not permanently attached to a course or classroom.
@@ -40,4 +41,5 @@ npm run dev
 - Session creation, activation, closing and QR rotation are implemented as authenticated Supabase Edge Functions.
 - Student check-in is implemented as a public Edge Function with server-side token, time-window, GPS-distance, accuracy, duplicate and rate-limit checks.
 - The lecturer UI uses server-created sessions and one-time QR tokens; the student route submits real check-in requests.
-- Apply all migrations and deploy the Edge Functions before testing the live attendance flow. The latest laptop setup, admin configuration, cleanup scheduling, and live acceptance checklist is in [docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md](docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md).
+- Course delegation (HOC) is implemented: email invite with a single-use accept link, per-course scope enforced by `can_manage_course()` in RLS and Edge Functions, revoke/renew, and created/activated/closed-by audit on sessions. See "Course delegation" in docs/architecture.md.
+- Apply all migrations and deploy the Edge Functions before testing the live attendance flow. For delegation, deploy in this order: migration 0014 first, then the Edge Functions, then the frontend (the frontend also tolerates shipping first). The latest laptop setup, admin configuration, cleanup scheduling, and live acceptance checklist is in [docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md](docs/LAPTOP_DEPLOYMENT_AND_ACCEPTANCE.md).

@@ -3,6 +3,10 @@
     {
       "source": "/check-in/:path*",
       "destination": "/"
+    },
+    {
+      "source": "/accept-delegation",
+      "destination": "/"
     }
   ],
   "headers": [

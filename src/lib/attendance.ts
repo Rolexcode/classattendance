@@ -8,8 +8,14 @@ export type AttendanceSessionRow = {
   scheduled_end: string;
   allowed_radius_m: number;
   activated_at: string | null;
+  closed_at?: string | null;
   created_at: string;
   lecturer_accuracy_m?: number | null;
+  // Audit: who created / activated (last anchored) / closed the session.
+  // closed_by is null when the session was auto-closed by expiry.
+  created_by?: string | null;
+  activated_by?: string | null;
+  closed_by?: string | null;
 };
 
 export type AttendanceSessionInput = {
@@ -19,7 +25,11 @@ export type AttendanceSessionInput = {
   allowedRadiusM?: number;
 };
 
-async function invoke<T>(functionName: string, body: Record<string, unknown>): Promise<T> {
+/** Calls an Edge Function and surfaces its JSON error message, if any. */
+export async function invokeEdgeFunction<T>(
+  functionName: string,
+  body: Record<string, unknown>,
+): Promise<T> {
   const { data, error } = await supabase.functions.invoke<T>(functionName, { body });
 
   if (error) {
@@ -47,11 +57,33 @@ async function invoke<T>(functionName: string, body: Record<string, unknown>): P
   return data;
 }
 
+const SESSION_COLUMNS =
+  "id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, " +
+  "activated_at, closed_at, created_at, lecturer_accuracy_m, " +
+  "created_by, activated_by, closed_by";
+const SESSION_COLUMNS_LEGACY =
+  "id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, " +
+  "activated_at, created_at, lecturer_accuracy_m, created_by";
+
+/**
+ * Sessions for every course the signed-in user manages: their own courses
+ * plus any course delegated to them. Row Level Security is the scope; there
+ * is deliberately no lecturer filter here.
+ */
 export async function listLecturerSessions(): Promise<AttendanceSessionRow[]> {
-  const { data, error } = await supabase
-    .from("attendance_sessions")
-    .select("id, course_id, status, scheduled_start, scheduled_end, allowed_radius_m, activated_at, created_at, lecturer_accuracy_m")
-    .order("created_at", { ascending: false });
+  const query = (columns: string) =>
+    supabase
+      .from("attendance_sessions")
+      .select(columns)
+      .order("created_at", { ascending: false });
+
+  let { data, error } = await query(SESSION_COLUMNS);
+  // Deploy-order safety: if the frontend ships before migration 0014, the
+  // audit columns do not exist yet. Retry without them instead of breaking
+  // the whole dashboard.
+  if (error && (error.code === "42703" || error.code === "PGRST204")) {
+    ({ data, error } = await query(SESSION_COLUMNS_LEGACY));
+  }
 
   if (error) throw error;
   return (data ?? []) as unknown as AttendanceSessionRow[];
@@ -60,7 +92,7 @@ export async function listLecturerSessions(): Promise<AttendanceSessionRow[]> {
 export async function createAttendanceSession(
   input: AttendanceSessionInput,
 ): Promise<{ session: AttendanceSessionRow; token: string }> {
-  return invoke("create-session", input as unknown as Record<string, unknown>);
+  return invokeEdgeFunction("create-session", input as unknown as Record<string, unknown>);
 }
 
 export async function activateAttendanceSession(
@@ -68,19 +100,19 @@ export async function activateAttendanceSession(
   location: { latitude: number; longitude: number; accuracyM: number },
   options: { recapture?: boolean } = {},
 ): Promise<{ session: Partial<AttendanceSessionRow> & { id: string; status: "active" } }> {
-  return invoke("activate-session", { sessionId, ...location, recapture: options.recapture === true });
+  return invokeEdgeFunction("activate-session", { sessionId, ...location, recapture: options.recapture === true });
 }
 
 export async function closeAttendanceSession(
   sessionId: string,
 ): Promise<{ session: { id: string; status: "closed" } }> {
-  return invoke("close-session", { sessionId });
+  return invokeEdgeFunction("close-session", { sessionId });
 }
 
 export async function rotateAttendanceQr(
   sessionId: string,
 ): Promise<{ token: string; previousQrInvalidated: boolean }> {
-  return invoke("rotate-session-qr", { sessionId });
+  return invokeEdgeFunction("rotate-session-qr", { sessionId });
 }
 
 export type AttendanceRecordRow = {

@@ -1,9 +1,10 @@
 import {
+  courseManagerError,
   handleOptions,
   isFiniteNumber,
   isUuid,
   jsonResponse,
-  requireApprovedLecturer,
+  requireCourseManager,
 } from "../_shared/http.ts";
 
 Deno.serve(async (request) => {
@@ -11,7 +12,7 @@ Deno.serve(async (request) => {
   if (preflight) return preflight;
 
   try {
-    const auth = await requireApprovedLecturer(request);
+    const auth = await requireCourseManager(request);
     if (auth instanceof Response) return auth;
 
     const body = await request.json().catch(() => null);
@@ -38,28 +39,9 @@ Deno.serve(async (request) => {
     if (sessionError) return jsonResponse({ error: "We couldn't load this session." }, 500);
     if (!session) return jsonResponse({ error: "Attendance session not found." }, 404);
 
-    // Read course ownership with the lecturer JWT so the existing courses RLS
-    // policy applies. The service-role client is reserved for session updates.
-    const { data: course, error: courseError } = await auth.lecturer
-      .from("courses")
-      .select("lecturer_id")
-      .eq("id", session.course_id)
-      .maybeSingle();
-
-    if (courseError) {
-      console.error("activate-session course lookup failed", {
-        code: courseError.code,
-        message: courseError.message,
-        details: courseError.details,
-        hint: courseError.hint,
-        courseId: session.course_id,
-        lecturerId: auth.user.id,
-      });
-      return jsonResponse({ error: "We couldn't verify session ownership.", code: courseError.code }, 500);
-    }
-    if (!course || course.lecturer_id !== auth.user.id) {
-      return jsonResponse({ error: "You cannot activate another lecturer's session." }, 403);
-    }
+    // Approved owner or active delegate for this session's course.
+    const accessError = await courseManagerError(auth.admin, session.course_id, auth.user.id);
+    if (accessError) return accessError;
     // A live session can have its centre point captured again, for example when
     // the first reading was rough. Everything else about the session stays.
     const recapture = body.recapture === true;
@@ -88,12 +70,17 @@ Deno.serve(async (request) => {
       lecturer_accuracy_m: accuracyM,
       location_captured_at: capturedAt,
     };
+    // activated_by records who anchored the session location. A recapture
+    // overwrites it: it is the person whose position students are measured
+    // from, which is what the lecturer needs to audit.
     const { data: updated, error: updateError } = await auth.admin
       .from("attendance_sessions")
-      .update(recapture ? location : { ...location, status: "active", activated_at: capturedAt })
+      .update(recapture
+        ? { ...location, activated_by: auth.user.id }
+        : { ...location, status: "active", activated_at: capturedAt, activated_by: auth.user.id })
       .eq("id", session.id)
       .eq("status", recapture ? "active" : "scheduled")
-      .select("id, status, activated_at, lecturer_accuracy_m, allowed_radius_m, scheduled_start, scheduled_end")
+      .select("id, status, activated_at, activated_by, lecturer_accuracy_m, allowed_radius_m, scheduled_start, scheduled_end")
       .maybeSingle();
 
     if (updateError) {

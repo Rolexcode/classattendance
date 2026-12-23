@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { Bell, LockKeyhole, LogOut, ShieldCheck, UserRound, Save, RefreshCw } from "lucide-react";
 
-type Props = { user: any; onSignOut: () => void | Promise<void>; notify: (message: string) => void };
+type Props = { user: any; onSignOut: () => void | Promise<void>; notify: (message: string) => void; isDelegateOnly?: boolean };
 type LecturerProfile = {
   full_name: string;
   academic_title: string | null;
@@ -27,7 +27,7 @@ const emptyProfile: ProfileForm = {
   department: "",
 };
 
-export default function SettingsPage({ user, onSignOut, notify }: Props) {
+export default function SettingsPage({ user, onSignOut, notify, isDelegateOnly = false }: Props) {
   const [profile, setProfile] = useState<ProfileForm>(emptyProfile);
   const [verificationStatus, setVerificationStatus] = useState("unknown");
   const [profileLoading, setProfileLoading] = useState(true);
@@ -85,8 +85,13 @@ export default function SettingsPage({ user, onSignOut, notify }: Props) {
   }
 
   useEffect(() => {
+    // Delegates (heads of class) have no lecturer profile to load.
+    if (isDelegateOnly) {
+      setProfileLoading(false);
+      return;
+    }
     void loadProfile();
-  }, [user?.id]);
+  }, [user?.id, isDelegateOnly]);
 
   function updatePreference(key: "session" | "attendance" | "product", checked: boolean) {
     const next = { ...preferences, [key]: checked };
@@ -177,11 +182,16 @@ export default function SettingsPage({ user, onSignOut, notify }: Props) {
   return (
     <>
       <section className="welcome-row">
-        <div><div className="date-line">WORKSPACE PREFERENCES</div><h1>Settings</h1><p>Manage your lecturer profile, account security and notifications.</p></div>
+        <div><div className="date-line">WORKSPACE PREFERENCES</div><h1>Settings</h1><p>{isDelegateOnly ? "Manage your account security and notifications." : "Manage your lecturer profile, account security and notifications."}</p></div>
       </section>
       <div className="settings-layout">
         <section className="panel settings-panel profile-edit-panel">
-          <div className="settings-heading"><span className="settings-icon"><UserRound size={18} /></span><div><h2>Lecturer profile</h2><p>Keep your academic details up to date</p></div></div>
+          <div className="settings-heading"><span className="settings-icon"><UserRound size={18} /></span><div><h2>{isDelegateOnly ? "Head of class account" : "Lecturer profile"}</h2><p>{isDelegateOnly ? "You run attendance for your delegated course" : "Keep your academic details up to date"}</p></div></div>
+          {isDelegateOnly ? (<>
+          <div className="settings-detail"><span>Email address</span><strong>{user.email ?? "Not available"}</strong></div>
+          <div className="settings-detail"><span>Account ID</span><strong className="settings-id">{user.id}</strong></div>
+          <div className="settings-note"><ShieldCheck size={16} /> Your access covers only the course your lecturer delegated to you, until it expires or is revoked.</div>
+          </>) : (<>
           <div className="profile-status-line"><span>Account review status</span><strong className={`profile-status ${verificationStatus}`}>{verificationStatus.replace("_", " ")}</strong></div>
           {profileLoading ? (
             <div className="settings-loading"><RefreshCw size={16} className="settings-spin" /> Loading your lecturer profile…</div>
@@ -203,6 +213,7 @@ export default function SettingsPage({ user, onSignOut, notify }: Props) {
           <div className="settings-detail"><span>Email address</span><strong>{user.email ?? "Not available"}</strong></div>
           <div className="settings-detail"><span>Account ID</span><strong className="settings-id">{user.id}</strong></div>
           <div className="settings-note"><ShieldCheck size={16} /> Your lecturer identity and approval status are managed by ClassAttendance administrators.</div>
+          </>)}
         </section>
         <section className="panel settings-panel">
           <div className="settings-heading"><span className="settings-icon"><LockKeyhole size={18} /></span><div><h2>Security</h2><p>Keep your account protected</p></div></div>

@@ -5,14 +5,27 @@ import { QrCode, User, ArrowRight } from "lucide-react";
 
 type AuthProps = {
   onAuthenticated: () => void;
+  /**
+   * Delegate (head of class) mode: name + email + password only, no
+   * institution/faculty/department and no lecturer approval queue. Used on
+   * the accept-delegation page.
+   */
+  delegateMode?: boolean;
+  initialEmail?: string;
+  initialMode?: "login" | "register";
 };
 
-export default function Auth({ onAuthenticated }: AuthProps) {
-  const [mode, setMode] = useState<"login" | "register">("login");
+export default function Auth({
+  onAuthenticated,
+  delegateMode = false,
+  initialEmail = "",
+  initialMode = "login",
+}: AuthProps) {
+  const [mode, setMode] = useState<"login" | "register">(initialMode);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
 
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [academicTitle, setAcademicTitle] = useState("");
@@ -31,13 +44,20 @@ export default function Auth({ onAuthenticated }: AuthProps) {
           email,
           password,
           options: {
-            data: {
-              full_name: fullName,
-              academic_title: academicTitle,
-              institution_name: institution,
-              faculty,
-              department,
-            },
+            // Come back to the invite link after email confirmation so the
+            // token is not lost.
+            ...(delegateMode ? { emailRedirectTo: window.location.href } : {}),
+            // account_type only picks the profile row; course access comes
+            // from accepting a delegation invite, never from this metadata.
+            data: delegateMode
+              ? { full_name: fullName, account_type: "delegate" }
+              : {
+                  full_name: fullName,
+                  academic_title: academicTitle,
+                  institution_name: institution,
+                  faculty,
+                  department,
+                },
           },
         });
 
@@ -75,12 +95,18 @@ export default function Auth({ onAuthenticated }: AuthProps) {
 
       <section className="student-card">
         <div className="student-check-icon"><User size={24} /></div>
-        <div className="section-kicker">LECTURER WORKSPACE</div>
+        <div className="section-kicker">
+          {delegateMode ? "HEAD OF CLASS" : "LECTURER WORKSPACE"}
+        </div>
         <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
         <p className="student-intro">
-          {mode === "login"
-            ? "Sign in to manage your courses and attendance."
-            : "Register as a lecturer to get started."}
+          {delegateMode
+            ? mode === "login"
+              ? "Sign in with the email your lecturer invited."
+              : "Create your head-of-class account with the email your lecturer invited. No approval wait."
+            : mode === "login"
+              ? "Sign in to manage your courses and attendance."
+              : "Register as a lecturer to get started."}
         </p>
 
         <form className="student-form" onSubmit={handleSubmit}>
@@ -89,6 +115,7 @@ export default function Auth({ onAuthenticated }: AuthProps) {
               <label>Full name
                 <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your full name" />
               </label>
+              {!delegateMode && (<>
               <label>Academic title (optional)
                 <input value={academicTitle} onChange={(e) => setAcademicTitle(e.target.value)} placeholder="e.g. Dr., Prof." />
               </label>
@@ -101,6 +128,7 @@ export default function Auth({ onAuthenticated }: AuthProps) {
               <label>Department
                 <input required value={department} onChange={(e) => setDepartment(e.target.value)} placeholder="Your department" />
               </label>
+              </>)}
             </>
           )}
 
@@ -121,7 +149,9 @@ export default function Auth({ onAuthenticated }: AuthProps) {
         </form>
 
         <p className="student-intro" style={{ textAlign: "center", marginTop: 22 }}>
-          {mode === "login" ? "New lecturer?" : "Already registered?"}{" "}
+          {mode === "login"
+            ? delegateMode ? "New head of class?" : "New lecturer?"
+            : "Already registered?"}{" "}
           <button
             type="button"
             className="text-button"

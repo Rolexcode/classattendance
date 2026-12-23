@@ -81,6 +81,24 @@ export async function listLecturerCourses(): Promise<CourseRow[]> {
 }
 
 /**
+ * Lists every course the signed-in user can manage: courses they own plus
+ * courses delegated to them as head of class. Row-level security is the
+ * scope (can_manage_course), so there is no lecturer filter here. A row is
+ * delegated when lecturer_id is not the signed-in user.
+ */
+export async function listAccessibleCourses(): Promise<CourseRow[]> {
+  await requireLecturerId();
+
+  const { data, error } = await supabase
+    .from("courses")
+    .select(COURSE_COLUMNS)
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as CourseRow[];
+}
+
+/**
  * Creates a course for the signed-in lecturer.
  * The database approval policy rejects pending or suspended lecturers.
  */

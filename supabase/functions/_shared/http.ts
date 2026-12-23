@@ -59,13 +59,16 @@ export function createLecturerClient(request: Request) {
   });
 }
 
-export async function requireApprovedLecturer(
-  request: Request,
-): Promise<{
+export type AuthContext = {
   admin: ReturnType<typeof createAdminClient>;
   lecturer: ReturnType<typeof createLecturerClient>;
   user: User;
-} | Response> {
+};
+
+/** Any signed-in user, lecturer or delegate. No approval check. */
+export async function requireAuthenticatedUser(
+  request: Request,
+): Promise<AuthContext | Response> {
   const authorization = request.headers.get("Authorization") ?? "";
   const token = authorization.match(/^Bearer\s+(.+)$/i)?.[1];
 
@@ -79,20 +82,106 @@ export async function requireApprovedLecturer(
     return jsonResponse({ error: "Your sign-in session is invalid or expired." }, 401);
   }
 
-  const { data: profile, error: profileError } = await admin
+  return { admin, lecturer, user: data.user };
+}
+
+/**
+ * Approved lecturers only. Used for actions a delegate must never perform:
+ * inviting, revoking or renewing delegations.
+ */
+export async function requireApprovedLecturer(
+  request: Request,
+): Promise<AuthContext | Response> {
+  const auth = await requireAuthenticatedUser(request);
+  if (auth instanceof Response) return auth;
+
+  const { data: profile, error: profileError } = await auth.admin
     .from("lecturer_profiles")
     .select("verification_status")
-    .eq("id", data.user.id)
+    .eq("id", auth.user.id)
     .maybeSingle();
 
   if (profileError) {
     return jsonResponse({ error: "We couldn't verify your lecturer approval." }, 500);
   }
   if (profile?.verification_status !== "approved") {
-    return jsonResponse({ error: "Only approved lecturers can manage attendance sessions." }, 403);
+    return jsonResponse({ error: "Only approved lecturers can do this." }, 403);
   }
 
-  return { admin, lecturer, user: data.user };
+  return auth;
+}
+
+export type CourseManagerContext = AuthContext & {
+  profile: { full_name: string; account_type: "lecturer" | "delegate" };
+};
+
+/**
+ * A signed-in account that may manage attendance for some course: an approved
+ * lecturer or a delegate (HOC). This only proves the account exists; every
+ * function must still check the specific course with courseManagerError(),
+ * which is where delegation scope is enforced.
+ */
+export async function requireCourseManager(
+  request: Request,
+): Promise<CourseManagerContext | Response> {
+  const auth = await requireAuthenticatedUser(request);
+  if (auth instanceof Response) return auth;
+
+  const { data: profile, error: profileError } = await auth.admin
+    .from("profiles")
+    .select("full_name, account_type")
+    .eq("id", auth.user.id)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("requireCourseManager profile lookup failed", {
+      code: profileError.code,
+      message: profileError.message,
+      userId: auth.user.id,
+    });
+    return jsonResponse({ error: "We couldn't verify your account." }, 500);
+  }
+  if (!profile) {
+    return jsonResponse(
+      { error: "Your account isn't set up for attendance management yet." },
+      403,
+    );
+  }
+
+  return { ...auth, profile };
+}
+
+/**
+ * Per-course permission check via the can_manage_course() SQL function:
+ * approved owner, or active unexpired delegate for exactly this course.
+ * Returns an error Response to send, or null when access is allowed.
+ */
+export async function courseManagerError(
+  admin: ReturnType<typeof createAdminClient>,
+  courseId: string,
+  userId: string,
+): Promise<Response | null> {
+  const { data, error } = await admin.rpc("can_manage_course", {
+    p_course_id: courseId,
+    p_user_id: userId,
+  });
+
+  if (error) {
+    console.error("can_manage_course check failed", {
+      code: error.code,
+      message: error.message,
+      courseId,
+      userId,
+    });
+    return jsonResponse({ error: "We couldn't verify access to that course." }, 500);
+  }
+  if (data !== true) {
+    return jsonResponse(
+      { error: "You don't have access to manage that course." },
+      403,
+    );
+  }
+  return null;
 }
 
 export function isUuid(value: unknown): value is string {
@@ -108,11 +197,16 @@ export async function sha256(value: string): Promise<string> {
     .join("");
 }
 
-export function createQrToken(): string {
+/** 256-bit random hex token. Only its SHA-256 hash is ever stored. */
+export function createSecureToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes)
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
+}
+
+export function createQrToken(): string {
+  return createSecureToken();
 }
 
 export function isFiniteNumber(value: unknown): value is number {
